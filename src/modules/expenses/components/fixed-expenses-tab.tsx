@@ -30,30 +30,23 @@ import {
   useGenerateRecurringExpenses,
   useUpdateRecurringExpense,
 } from '@/hooks/use-recurring'
-import { useDeleteTransaction, useUpdateTransaction } from '@/hooks/use-transactions'
-import { filterByPeriod } from '@/domain/financial'
-import { dueDateLabel, formatDateShort } from '@/lib/dates'
+import { useDeleteTransaction, useReopenObligation } from '@/hooks/use-transactions'
+import {
+  isSamePayPeriod,
+  obligationState,
+  OBLIGATION_STATE_LABELS,
+  PAY_PERIOD_LABELS,
+  payPeriodsForMonth,
+  transactionPayPeriod,
+} from '@/domain/pay-periods'
+import { addMonthsToPeriod, dueDateLabel, formatDateShort } from '@/lib/dates'
 import { FREQUENCY_LABELS } from '@/lib/labels'
 import { formatCOP, sumCents } from '@/lib/money'
 import { toErrorMessage } from '@/lib/utils'
 import type { Account, Category, RecurringExpense, Transaction } from '@/types/domain'
-import type { TransactionInput } from '@/services/transactions.service'
+import { ObligationPaymentDialog } from './obligation-payment-dialog'
 import { RecurringExpenseDialog } from './recurring-expense-dialog'
 import { TransactionFormDialog } from '@/modules/transactions/components/transaction-form-dialog'
-
-function toInput(transaction: Transaction): TransactionInput {
-  return {
-    type: 'expense',
-    status: transaction.status,
-    name: transaction.name,
-    amountCents: transaction.amountCents,
-    date: transaction.date,
-    accountId: transaction.accountId,
-    categoryId: transaction.categoryId ?? '',
-    expenseKind: 'fixed',
-    description: transaction.description,
-  }
-}
 
 export function FixedExpensesTab({
   transactions,
@@ -69,7 +62,7 @@ export function FixedExpensesTab({
   const { period } = usePeriod()
   const toast = useToast()
   const generateMutation = useGenerateRecurringExpenses()
-  const updateTransaction = useUpdateTransaction()
+  const reopenObligation = useReopenObligation()
   const deleteTransaction = useDeleteTransaction()
   const updateRecurring = useUpdateRecurringExpense()
   const deleteRecurring = useDeleteRecurringExpense()
@@ -81,15 +74,22 @@ export function FixedExpensesTab({
   const [editingOccurrence, setEditingOccurrence] = useState<Transaction | null>(null)
   const [deletingOccurrence, setDeletingOccurrence] = useState<Transaction | null>(null)
   const [singleOpen, setSingleOpen] = useState(false)
+  const [paymentTransaction, setPaymentTransaction] = useState<Transaction | null>(null)
 
   const categoryMap = new Map(categories.map((category) => [category.id, category]))
   const accountMap = new Map(accounts.map((account) => [account.id, account]))
 
-  const occurrences = filterByPeriod(transactions, period)
-    .filter((transaction) => transaction.type === 'expense' && transaction.expenseKind === 'fixed')
+  const monthPeriods = payPeriodsForMonth(period.year, period.month)
+  const occurrences = transactions
+    .filter(
+      (transaction) =>
+        transaction.type === 'expense' &&
+        transaction.expenseKind === 'fixed' &&
+        monthPeriods.some((ref) => isSamePayPeriod(transactionPayPeriod(transaction), ref)),
+    )
     .sort((a, b) => {
       if (a.status !== b.status) return a.status === 'pending' ? -1 : 1
-      return a.date.localeCompare(b.date)
+      return (a.dueDate ?? a.date).localeCompare(b.dueDate ?? b.date)
     })
 
   const pendingCents = sumCents(
@@ -100,30 +100,27 @@ export function FixedExpensesTab({
   )
   const activeTemplates = recurringExpenses.filter((template) => template.isActive)
 
-  const markStatus = (transaction: Transaction, status: 'pending' | 'settled') => {
-    updateTransaction.mutate(
-      { id: transaction.id, input: { ...toInput(transaction), status } },
-      {
-        onSuccess: () =>
-          toast.success(status === 'settled' ? 'Gasto marcado como pagado.' : 'Gasto marcado como pendiente.'),
-        onError: (error) => toast.error(toErrorMessage(error)),
-      },
-    )
+  const reopen = (transaction: Transaction) => {
+    reopenObligation.mutate(transaction, {
+      onSuccess: () => toast.success('Obligación devuelta a pendiente.'),
+      onError: (error) => toast.error(toErrorMessage(error)),
+    })
   }
 
-  const generate = () => {
-    generateMutation.mutate(
-      { year: period.year, month: period.month },
-      {
-        onSuccess: (count) =>
-          toast.success(
-            count > 0
-              ? `Se generaron ${count} ${count === 1 ? 'obligación' : 'obligaciones'}. Las existentes no se duplicaron.`
-              : 'No había obligaciones nuevas por generar.',
-          ),
-        onError: (error) => toast.error(toErrorMessage(error)),
-      },
-    )
+  const generate = async () => {
+    try {
+      const next = addMonthsToPeriod({ year: period.year, month: period.month }, 1)
+      let total = 0
+      total += await generateMutation.mutateAsync({ year: period.year, month: period.month })
+      total += await generateMutation.mutateAsync({ year: next.year, month: next.month })
+      toast.success(
+        total > 0
+          ? `Se generaron ${total} obligaciones nuevas sin duplicados.`
+          : 'No había obligaciones nuevas por generar.',
+      )
+    } catch (error) {
+      toast.error(toErrorMessage(error))
+    }
   }
 
   const openNewTemplate = () => {
@@ -153,17 +150,18 @@ export function FixedExpensesTab({
           <div>
             <CardTitle>Obligaciones del mes</CardTitle>
             <CardDescription>
-              Gastos fijos generados para {String(period.month).padStart(2, '0')}/{period.year}
+              Dos quincenas de {String(period.month).padStart(2, '0')}/{period.year}; incluye
+              vencimientos de los primeros 14 días del mes siguiente.
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" size="sm" onClick={generate} disabled={generateMutation.isPending}>
+            <Button variant="secondary" size="sm" onClick={() => void generate()} disabled={generateMutation.isPending}>
               {generateMutation.isPending ? (
                 <Loader2 className="size-3.5 animate-spin" />
               ) : (
                 <Repeat className="size-3.5" />
               )}
-              Generar mes
+              Generar obligaciones
             </Button>
             <Button variant="secondary" size="sm" onClick={() => setSingleOpen(true)}>
               <Plus className="size-3.5" />
@@ -194,62 +192,93 @@ export function FixedExpensesTab({
                 const category = transaction.categoryId
                   ? categoryMap.get(transaction.categoryId)
                   : undefined
+                const state = obligationState(transaction)
+                const due = transaction.dueDate ?? transaction.date
+                const paidDate = transaction.paidDate ?? (transaction.status === 'settled' ? transaction.date : null)
+                const expected = transaction.expectedAmountCents ?? transaction.amountCents
                 return (
                   <div key={transaction.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:gap-3">
                     <div className="flex min-w-0 flex-1 items-start gap-3">
                       <span
                         className={
-                          transaction.status === 'settled'
+                          state === 'paid'
                             ? 'grid size-9 shrink-0 place-items-center rounded-xl bg-income/10 text-income'
-                            : 'grid size-9 shrink-0 place-items-center rounded-xl bg-warning/10 text-warning'
+                            : state === 'overdue'
+                              ? 'grid size-9 shrink-0 place-items-center rounded-xl bg-expense/10 text-expense'
+                              : 'grid size-9 shrink-0 place-items-center rounded-xl bg-warning/10 text-warning'
                         }
                       >
-                        {transaction.status === 'settled' ? (
+                        {state === 'paid' ? (
                           <CheckCircle2 className="size-4" />
                         ) : (
                           <CalendarClock className="size-4" />
                         )}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{transaction.name}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-sm font-medium">{transaction.name}</p>
+                          {transaction.payPeriod && (
+                            <Badge variant="outline">
+                              {PAY_PERIOD_LABELS[transaction.payPeriod]}
+                            </Badge>
+                          )}
+                        </div>
                         <p className="flex flex-wrap items-center gap-x-2 text-xs text-subtle">
                           <span className="flex items-center gap-1">
                             <CategoryDot color={category?.color ?? '#64748b'} />
                             {category?.name ?? 'Sin categoría'}
                           </span>
                           <span>· {accountMap.get(transaction.accountId)?.name ?? '—'}</span>
-                          <span>· {formatDateShort(transaction.date)}</span>
-                          {transaction.status === 'pending' && (
-                            <span className="text-warning">{dueDateLabel(transaction.date)}</span>
+                          <span>· Vence {formatDateShort(due)}</span>
+                          {state === 'paid' && paidDate ? (
+                            <span className="text-income">· Pagado {formatDateShort(paidDate)}</span>
+                          ) : (
+                            <span className={state === 'overdue' ? 'text-expense' : 'text-warning'}>
+                              {dueDateLabel(due)}
+                            </span>
                           )}
                         </p>
+                        {state === 'paid' && expected !== transaction.amountCents && (
+                          <p className="text-[11px] text-subtle">
+                            Esperado {formatCOP(expected)} · pagado {formatCOP(transaction.amountCents)}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center justify-between gap-3 sm:justify-end">
                       <p className="tabular text-sm font-semibold">{formatCOP(transaction.amountCents)}</p>
-                      <Badge variant={transaction.status === 'settled' ? 'income' : 'warning'}>
-                        {transaction.status === 'settled' ? 'Pagado' : 'Pendiente'}
+                      <Badge
+                        variant={
+                          state === 'paid'
+                            ? 'income'
+                            : state === 'overdue'
+                              ? 'expense'
+                              : state === 'due_soon'
+                                ? 'warning'
+                                : 'outline'
+                        }
+                      >
+                        {OBLIGATION_STATE_LABELS[state]}
                       </Badge>
                       <div className="flex items-center gap-0.5">
-                        {transaction.status === 'settled' ? (
+                        {state === 'paid' ? (
                           <Button
                             variant="ghost"
                             size="iconSm"
-                            title="Marcar como pendiente"
-                            aria-label="Marcar como pendiente"
-                            onClick={() => markStatus(transaction, 'pending')}
+                            title="Devolver a pendiente"
+                            aria-label="Devolver a pendiente"
+                            onClick={() => reopen(transaction)}
                           >
                             <RotateCcw className="size-4" />
                           </Button>
                         ) : (
                           <Button
-                            variant="ghost"
-                            size="iconSm"
-                            title="Marcar como pagado"
-                            aria-label="Marcar como pagado"
-                            onClick={() => markStatus(transaction, 'settled')}
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setPaymentTransaction(transaction)}
                           >
-                            <CheckCircle2 className="size-4 text-income" />
+                            <CheckCircle2 className="size-3.5 text-income" />
+                            Pagar
                           </Button>
                         )}
                         <Button
@@ -322,6 +351,7 @@ export function FixedExpensesTab({
                         <Badge variant={template.isActive ? 'default' : 'muted'}>
                           {template.isActive ? 'Activa' : 'Pausada'}
                         </Badge>
+                        <Badge variant="outline">{PAY_PERIOD_LABELS[template.payPeriod]}</Badge>
                       </div>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-subtle">
                         <span className="flex items-center gap-1">
@@ -406,6 +436,12 @@ export function FixedExpensesTab({
         onOpenChange={setSingleOpen}
         type="expense"
         defaultExpenseKind="fixed"
+      />
+
+      <ObligationPaymentDialog
+        open={paymentTransaction !== null}
+        onOpenChange={(open) => !open && setPaymentTransaction(null)}
+        transaction={paymentTransaction}
       />
 
       <ConfirmDialog

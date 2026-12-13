@@ -34,7 +34,7 @@ import {
   filterTransactions,
   sortTransactionsDesc,
 } from '@/domain/financial'
-import { formatDateShort } from '@/lib/dates'
+import { formatDateShort, todayISO } from '@/lib/dates'
 import { formatCOP, sumCents } from '@/lib/money'
 import { toErrorMessage } from '@/lib/utils'
 import type { Transaction } from '@/types/domain'
@@ -54,6 +54,11 @@ function toInput(transaction: Transaction): TransactionInput {
     categoryId: transaction.categoryId ?? '',
     expenseKind: null,
     description: transaction.description,
+    payPeriod: transaction.payPeriod,
+    periodMonth: transaction.periodMonth,
+    dueDate: transaction.dueDate,
+    expectedAmountCents: transaction.expectedAmountCents,
+    paidDate: transaction.paidDate,
   }
 }
 
@@ -114,7 +119,7 @@ export function IncomesPage() {
 
   const markReceived = (transaction: Transaction) => {
     updateMutation.mutate(
-      { id: transaction.id, input: { ...toInput(transaction), status: 'settled' } },
+      { id: transaction.id, input: { ...toInput(transaction), status: 'settled', paidDate: todayISO() } },
       {
         onSuccess: () => toast.success('Ingreso marcado como recibido.'),
         onError: (mutationError) => toast.error(toErrorMessage(mutationError)),

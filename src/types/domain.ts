@@ -2,8 +2,11 @@ import type {
   AccountType,
   BudgetBucket,
   CategoryKind,
+  DebtPriority,
   ExpenseKind,
   GoalStatus,
+  IncomeDayRule,
+  PayPeriod,
   RecurrenceFrequency,
   TransactionStatus,
   TransactionType,
@@ -13,8 +16,11 @@ export type {
   AccountType,
   BudgetBucket,
   CategoryKind,
+  DebtPriority,
   ExpenseKind,
   GoalStatus,
+  IncomeDayRule,
+  PayPeriod,
   RecurrenceFrequency,
   TransactionStatus,
   TransactionType,
@@ -64,6 +70,11 @@ export type Transaction = {
   expenseKind: ExpenseKind | null
   description: string | null
   recurringExpenseId: string | null
+  payPeriod: PayPeriod | null
+  periodMonth: ISODate | null
+  dueDate: ISODate | null
+  expectedAmountCents: number | null
+  paidDate: ISODate | null
   createdAt: string
 }
 
@@ -79,6 +90,7 @@ export type RecurringExpense = {
   endDate: ISODate | null
   isActive: boolean
   description: string | null
+  payPeriod: PayPeriod
 }
 
 export type Budget = {
@@ -128,6 +140,7 @@ export type Debt = {
   installmentCount: number | null
   installmentAmountCents: number | null
   description: string | null
+  priority: DebtPriority
   createdAt: string
 }
 
@@ -140,6 +153,198 @@ export type DebtPayment = {
   transactionId: string
   note: string | null
   createdAt: string
+}
+
+export type IncomeSchedule = {
+  id: string
+  name: string
+  amountCents: number
+  dayRule: IncomeDayRule
+  categoryId: string
+  accountId: string
+  isActive: boolean
+  startDate: ISODate
+  endDate: ISODate | null
+}
+
+export type PayPeriodPlan = {
+  id: string
+  periodMonth: ISODate
+  period: PayPeriod
+  expectedIncomeOverrideCents: number | null
+  plannedSavingsCents: number
+  notes: string | null
+}
+
+export type BudgetAllocation = {
+  id: string
+  budgetId: string
+  period: PayPeriod
+  amountCents: number
+}
+
+export type CreditCard = {
+  id: string
+  name: string
+  issuer: string
+  brand: string
+  lastFour: string | null
+  statementDay: number
+  paymentDueDay: number | null
+  statementConfirmed: boolean
+  paymentDueConfirmed: boolean
+  isActive: boolean
+  createdAt: string
+}
+
+export type CardInterestRate = {
+  id: string
+  cardId: string
+  monthlyRate: number
+  annualEffectiveRate: number | null
+  effectiveFrom: ISODate
+  source: string | null
+  isConfirmed: boolean
+}
+
+export type CardPurchase = {
+  id: string
+  cardId: string
+  name: string
+  capitalCents: number
+  installments: number
+  purchaseDate: ISODate | null
+  firstStatementDate: ISODate | null
+  bankInstallmentAmountCents: number | null
+  interestRateId: string | null
+  notes: string | null
+  isCancelled: boolean
+}
+
+export type CardInstallmentActual = {
+  id: string
+  purchaseId: string
+  installmentNumber: number
+  statementDate: ISODate | null
+  dueDate: ISODate | null
+  principalCents: number
+  interestCents: number
+  totalCents: number
+  paidDate: ISODate | null
+  note: string | null
+}
+
+export type CardPayment = {
+  id: string
+  cardId: string
+  amountCents: number
+  principalCents: number
+  interestCents: number
+  date: ISODate
+  accountId: string
+  transactionId: string
+  note: string | null
+  createdAt: string
+}
+
+export type RecurringExpensePriceChange = {
+  id: string
+  recurringExpenseId: string
+  previousAmountCents: number | null
+  newAmountCents: number
+  changedAt: string
+}
+
+export type PayPeriodRef = {
+  year: number
+  /** Mes ancla: el mes del pago (día 15 o último día). */
+  month: number
+  period: PayPeriod
+}
+
+export type ObligationState = 'pending' | 'due_soon' | 'overdue' | 'paid'
+
+export type PayPeriodSummary = {
+  ref: PayPeriodRef
+  expectedIncomeCents: number
+  incomeReceivedCents: number
+  pendingIncomeCents: number
+  expensePaidCents: number
+  pendingObligationsCents: number
+  savingsCents: number
+  plannedSavingsCents: number
+  cardReserveCents: number
+  debtsDueCents: number
+  committedCents: number
+  reservedCents: number
+  availableCents: number
+  expectedAvailableCents: number
+  savingsRatePct: number
+  transactionCount: number
+}
+
+export type PeriodBudgetRow = {
+  budgetId: string
+  categoryId: string
+  categoryName: string
+  color: string
+  monthlyBudgetCents: number
+  allocatedCents: number
+  spentCents: number
+  remainingCents: number
+  usedPct: number
+  level: AlertLevel
+}
+
+export type CardScheduleRow = {
+  purchaseId: string
+  purchaseName: string
+  installmentNumber: number
+  statementDate: ISODate | null
+  dueDate: ISODate | null
+  projectedPaymentCents: number
+  projectedInterestCents: number
+  projectedPrincipalCents: number
+  balanceCents: number
+  actualTotalCents: number | null
+  actualInterestCents: number | null
+  actualPrincipalCents: number | null
+  isPaid: boolean
+}
+
+export type CardCycleProjection = {
+  cycle: number
+  estimatedTotalCents: number
+  estimatedInterestCents: number
+  estimatedPrincipalCents: number
+  actualTotalCents: number
+  dueDate: ISODate | null
+  isFullyActual: boolean
+}
+
+export type CardSummary = {
+  totalCapitalCents: number
+  paidPrincipalCents: number
+  outstandingCents: number
+  estimatedInterestRemainingCents: number
+  nextCycle: number | null
+  nextAmountCents: number
+  nextDueDate: ISODate | null
+  progressPct: number
+}
+
+export type CardScenarioStrategy = 'base' | 'extra' | 'target' | 'distribute'
+
+export type CardScenario = {
+  strategy: CardScenarioStrategy
+  label: string
+  months: number
+  firstMonthOutflowCents: number
+  totalPaidCents: number
+  totalInterestCents: number
+  savingsVsBaseCents: number
+  averageMonthlyCents: number
+  completed: boolean
 }
 
 export type AlertLevel = 'ok' | 'warning' | 'reached' | 'exceeded'

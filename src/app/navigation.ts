@@ -2,8 +2,11 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   BarChart3,
+  CalendarDays,
+  CalendarRange,
   ChartPie,
   CreditCard,
+  HandCoins,
   LayoutDashboard,
   PiggyBank,
   Settings,
@@ -26,7 +29,11 @@ export type NavSection = {
 export const NAV_SECTIONS: NavSection[] = [
   {
     title: 'General',
-    items: [{ to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true }],
+    items: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/quincenas', label: 'Mis quincenas', icon: CalendarRange },
+      { to: '/calendario', label: 'Calendario', icon: CalendarDays },
+    ],
   },
   {
     title: 'Finanzas',
@@ -36,7 +43,8 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/cuentas', label: 'Cuentas', icon: Wallet },
       { to: '/presupuestos', label: 'Presupuestos', icon: ChartPie },
       { to: '/ahorros', label: 'Ahorros y metas', icon: PiggyBank },
-      { to: '/deudas', label: 'Deudas', icon: CreditCard },
+      { to: '/tarjeta', label: 'Tarjeta de crédito', icon: CreditCard },
+      { to: '/deudas', label: 'Deudas personales', icon: HandCoins },
     ],
   },
   {
@@ -51,7 +59,16 @@ export const NAV_SECTIONS: NavSection[] = [
 export const ALL_NAV_ITEMS = NAV_SECTIONS.flatMap((section) => section.items)
 
 export const MOBILE_EXTRA_ITEMS = ALL_NAV_ITEMS.filter((item) =>
-  ['/ingresos', '/cuentas', '/ahorros', '/deudas', '/reportes', '/configuracion'].includes(
-    item.to,
-  ),
+  [
+    '/quincenas',
+    '/calendario',
+    '/ingresos',
+    '/cuentas',
+    '/presupuestos',
+    '/ahorros',
+    '/tarjeta',
+    '/deudas',
+    '/reportes',
+    '/configuracion',
+  ].includes(item.to),
 )

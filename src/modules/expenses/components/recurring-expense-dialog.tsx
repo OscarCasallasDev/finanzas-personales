@@ -24,13 +24,10 @@ import {
 import { useToast } from '@/components/ui/toast'
 import { useAccounts } from '@/hooks/use-accounts'
 import { useCategories } from '@/hooks/use-categories'
-import {
-  useCreateRecurringExpense,
-  useUpdateRecurringExpense,
-} from '@/hooks/use-recurring'
-import { todayISO } from '@/lib/dates'
+import { useCreateRecurringExpense, useRecurringPriceHistory, useUpdateRecurringExpense } from '@/hooks/use-recurring'
+import { todayISO, formatDateShort } from '@/lib/dates'
 import { FREQUENCY_LABELS } from '@/lib/labels'
-import { formatCentsForInput, parseAmountInput } from '@/lib/money'
+import { formatCentsForInput, formatCOP, parseAmountInput } from '@/lib/money'
 import { toErrorMessage } from '@/lib/utils'
 import type { Account, Category, RecurringExpense } from '@/types/domain'
 import type { RecurringExpenseInput } from '@/services/recurring.service'
@@ -54,6 +51,7 @@ function buildDefaults(
     accountId: template?.accountId ?? accounts.find((account) => account.isActive)?.id ?? '',
     frequency: template?.frequency ?? 'monthly',
     dueDay: String(template?.dueDay ?? 1),
+    payPeriod: template?.payPeriod ?? 'mid',
     startDate: template?.startDate ?? todayISO(),
     endDate: template?.endDate ?? '',
     description: template?.description ?? '',
@@ -72,6 +70,7 @@ export function RecurringExpenseDialog({
   const toast = useToast()
   const { data: categories = [] } = useCategories()
   const { data: accounts = [] } = useAccounts()
+  const { data: priceHistory = [] } = useRecurringPriceHistory()
   const createMutation = useCreateRecurringExpense()
   const updateMutation = useUpdateRecurringExpense()
   const isPending = createMutation.isPending || updateMutation.isPending
@@ -90,6 +89,12 @@ export function RecurringExpenseDialog({
     form.reset(buildDefaults(dataRef.current.categories, dataRef.current.accounts, template))
   }, [open, template, dataReady, form])
 
+  const history = template
+    ? priceHistory
+        .filter((change) => change.recurringExpenseId === template.id)
+        .slice(0, 5)
+    : []
+
   const onSubmit = form.handleSubmit(async (values) => {
     const expectedAmountCents = parseAmountInput(values.expectedAmount)
     if (!expectedAmountCents) return
@@ -104,6 +109,7 @@ export function RecurringExpenseDialog({
       startDate: values.startDate,
       endDate: values.endDate,
       description: values.description ?? null,
+      payPeriod: values.payPeriod,
     }
 
     try {
@@ -183,7 +189,7 @@ export function RecurringExpenseDialog({
             </FormField>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <FormField label="Cuenta de pago" htmlFor="recurring-account" error={form.formState.errors.accountId?.message}>
               <Controller
                 control={form.control}
@@ -214,6 +220,28 @@ export function RecurringExpenseDialog({
                           {label}
                         </SelectItem>
                       ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </FormField>
+            <FormField
+              label="Quincena responsable"
+              htmlFor="recurring-period"
+              error={form.formState.errors.payPeriod?.message}
+              hint="Se puede cambiar por obligación generada."
+            >
+              <Controller
+                control={form.control}
+                name="payPeriod"
+                render={({ field }) => (
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <SelectTrigger id="recurring-period">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="mid">Quincena del 15</SelectItem>
+                      <SelectItem value="end">Fin de mes</SelectItem>
                     </SelectContent>
                   </Select>
                 )}
@@ -285,6 +313,25 @@ export function RecurringExpenseDialog({
               )}
             />
           </FormField>
+
+          {template && history.length > 0 && (
+            <div className="rounded-xl border border-border bg-surface/50 p-3">
+              <p className="text-xs font-medium text-muted">Historial de valores</p>
+              <ul className="mt-1.5 space-y-1 text-[11px] text-subtle">
+                {history.map((change) => (
+                  <li key={change.id} className="flex items-center justify-between gap-2">
+                    <span>{formatDateShort(change.changedAt.slice(0, 10))}</span>
+                    <span className="tabular">
+                      {change.previousAmountCents === null
+                        ? 'Inicial'
+                        : formatCOP(change.previousAmountCents)}{' '}
+                      → {formatCOP(change.newAmountCents)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <p className="rounded-xl border border-border bg-surface/60 p-3 text-[11px] leading-relaxed text-subtle">
             El día se ajusta al último del mes cuando no existe (por ejemplo, día 31 en febrero).

@@ -16,6 +16,7 @@ import {
   Target,
 } from 'lucide-react'
 import { PageHeader } from '@/components/shared/page-header'
+import { SeedInitialDataCard } from '@/components/shared/seed-initial-data'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CategoryDot } from '@/components/shared/entity-selects'
 import { Badge } from '@/components/ui/badge'
@@ -247,6 +248,10 @@ export function SettingsPage() {
         title="Configuración"
         description="Administra categorías, la distribución de referencia, respaldos y tu identidad anónima."
       />
+
+      <div className="mb-4">
+        <SeedInitialDataCard />
+      </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Card className="xl:col-span-2">

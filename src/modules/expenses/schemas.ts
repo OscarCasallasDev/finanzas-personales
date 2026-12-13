@@ -20,6 +20,7 @@ export const recurringExpenseSchema = z.object({
       const day = Number(value)
       return Number.isInteger(day) && day >= 1 && day <= 31
     }, 'Día inválido'),
+  payPeriod: z.enum(['mid', 'end']),
   startDate: isoDateSchema,
   endDate: optionalDateSchema,
   description: optionalTextSchema(300),

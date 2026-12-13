@@ -1,9 +1,9 @@
 import { numericFromCents } from '@/lib/money'
 import { requireSupabase } from '@/lib/supabase'
-import type { RecurrenceFrequency, RecurringExpenseInsert } from '@/types/database'
-import type { RecurringExpense } from '@/types/domain'
+import type { PayPeriod, RecurrenceFrequency, RecurringExpenseInsert } from '@/types/database'
+import type { RecurringExpense, RecurringExpensePriceChange } from '@/types/domain'
 import { requireData, unwrap } from './base'
-import { toRecurringExpense } from './mappers'
+import { toRecurringExpense, toRecurringExpensePriceChange } from './mappers'
 
 export type RecurringExpenseInput = {
   name: string
@@ -15,6 +15,7 @@ export type RecurringExpenseInput = {
   startDate: string
   endDate: string | null
   description: string | null
+  payPeriod: PayPeriod
 }
 
 function toPayload(input: RecurringExpenseInput): RecurringExpenseInsert {
@@ -28,6 +29,7 @@ function toPayload(input: RecurringExpenseInput): RecurringExpenseInsert {
     start_date: input.startDate,
     end_date: input.endDate,
     description: input.description?.trim() || null,
+    pay_period: input.payPeriod,
   }
 }
 
@@ -67,6 +69,7 @@ export async function updateRecurringExpense(
   if (input.startDate !== undefined) payload.start_date = input.startDate
   if (input.endDate !== undefined) payload.end_date = input.endDate
   if (input.description !== undefined) payload.description = input.description?.trim() || null
+  if (input.payPeriod !== undefined) payload.pay_period = input.payPeriod
   if (input.isActive !== undefined) payload.is_active = input.isActive
 
   const row = await unwrap(
@@ -85,4 +88,14 @@ export async function generateRecurringExpenses(year: number, month: number): Pr
     requireSupabase().rpc('generate_recurring_expenses', { p_year: year, p_month: month }),
   )
   return data ?? 0
+}
+
+export async function listRecurringPriceHistory(): Promise<RecurringExpensePriceChange[]> {
+  const rows = await unwrap(
+    requireSupabase()
+      .from('recurring_expense_price_history')
+      .select('*')
+      .order('changed_at', { ascending: false }),
+  )
+  return (rows ?? []).map(toRecurringExpensePriceChange)
 }

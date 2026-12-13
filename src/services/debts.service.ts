@@ -1,6 +1,6 @@
 import { numericFromCents } from '@/lib/money'
 import { requireSupabase } from '@/lib/supabase'
-import type { DebtInsert } from '@/types/database'
+import type { DebtInsert, DebtPriority } from '@/types/database'
 import type { Debt, DebtPayment } from '@/types/domain'
 import { requireData, unwrap } from './base'
 import { toDebt, toDebtPayment } from './mappers'
@@ -14,6 +14,7 @@ export type DebtInput = {
   installmentCount: number | null
   installmentAmountCents: number | null
   description: string | null
+  priority: DebtPriority
 }
 
 export type DebtPaymentInput = {
@@ -58,6 +59,7 @@ export async function createDebt(input: DebtInput): Promise<Debt> {
             ? null
             : numericFromCents(input.installmentAmountCents),
         description: input.description?.trim() || null,
+        priority: input.priority,
       })
       .select('*')
       .single(),
@@ -82,6 +84,7 @@ export async function updateDebt(id: string, input: Partial<DebtInput>): Promise
         : numericFromCents(input.installmentAmountCents)
   }
   if (input.description !== undefined) payload.description = input.description?.trim() || null
+  if (input.priority !== undefined) payload.priority = input.priority
 
   const row = await unwrap(
     requireSupabase().from('debts').update(payload).eq('id', id).select('*').single(),

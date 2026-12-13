@@ -1,6 +1,13 @@
 import { numericFromCents } from '@/lib/money'
+import { makeISODate } from '@/lib/dates'
 import { requireSupabase } from '@/lib/supabase'
-import type { ExpenseKind, TransactionInsert, TransactionStatus } from '@/types/database'
+import { resolvePayPeriod } from '@/domain/pay-periods'
+import type {
+  ExpenseKind,
+  PayPeriod,
+  TransactionInsert,
+  TransactionStatus,
+} from '@/types/database'
 import type { Transaction } from '@/types/domain'
 import { requireData, unwrap } from './base'
 import { toTransaction } from './mappers'
@@ -15,6 +22,11 @@ export type TransactionInput = {
   categoryId: string
   expenseKind: ExpenseKind | null
   description: string | null
+  payPeriod?: PayPeriod | null
+  periodMonth?: string | null
+  dueDate?: string | null
+  expectedAmountCents?: number | null
+  paidDate?: string | null
 }
 
 export type TransferInput = {
@@ -26,8 +38,13 @@ export type TransferInput = {
   description?: string
 }
 
-function toPayload(input: TransactionInput): TransactionInsert {
-  return {
+function toPayload(input: TransactionInput, mode: 'create' | 'update'): TransactionInsert {
+  const period = resolvePayPeriod(input.date, {
+    kind: input.type,
+    period: input.payPeriod ?? null,
+    periodMonth: input.periodMonth ?? null,
+  })
+  const payload: TransactionInsert = {
     type: input.type,
     status: input.status,
     name: input.name.trim(),
@@ -39,6 +56,22 @@ function toPayload(input: TransactionInput): TransactionInsert {
     expense_kind: input.type === 'expense' ? (input.expenseKind ?? 'variable') : null,
     description: input.description?.trim() || null,
   }
+
+  if (mode === 'create' || input.payPeriod !== undefined) {
+    payload.pay_period = period.period
+    payload.period_month = makeISODate(period.year, period.month, 1)
+  }
+  if (input.dueDate !== undefined) payload.due_date = input.dueDate
+  if (input.expectedAmountCents !== undefined) {
+    payload.expected_amount =
+      input.expectedAmountCents === null ? null : numericFromCents(input.expectedAmountCents)
+  }
+  if (input.paidDate !== undefined) payload.paid_date = input.paidDate
+  if (mode === 'create' && input.paidDate === undefined) {
+    payload.paid_date = input.status === 'settled' ? input.date : null
+  }
+
+  return payload
 }
 
 export async function listTransactions(): Promise<Transaction[]> {
@@ -54,7 +87,11 @@ export async function listTransactions(): Promise<Transaction[]> {
 
 export async function createTransaction(input: TransactionInput): Promise<Transaction> {
   const row = await unwrap(
-    requireSupabase().from('transactions').insert(toPayload(input)).select('*').single(),
+    requireSupabase()
+      .from('transactions')
+      .insert(toPayload(input, 'create'))
+      .select('*')
+      .single(),
   )
   return toTransaction(requireData(row, 'No se pudo guardar el movimiento.'))
 }
@@ -64,9 +101,75 @@ export async function updateTransaction(
   input: TransactionInput,
 ): Promise<Transaction> {
   const row = await unwrap(
-    requireSupabase().from('transactions').update(toPayload(input)).eq('id', id).select('*').single(),
+    requireSupabase()
+      .from('transactions')
+      .update(toPayload(input, 'update'))
+      .eq('id', id)
+      .select('*')
+      .single(),
   )
   return toTransaction(requireData(row, 'No se pudo actualizar el movimiento.'))
+}
+
+export async function settleObligation(input: {
+  transaction: Transaction
+  paidDate: string
+  amountCents: number
+  accountId: string
+}): Promise<Transaction> {
+  const { transaction } = input
+  const row = await unwrap(
+    requireSupabase()
+      .from('transactions')
+      .update({
+        status: 'settled',
+        date: input.paidDate,
+        paid_date: input.paidDate,
+        amount: numericFromCents(input.amountCents),
+        account_id: input.accountId,
+        expected_amount: numericFromCents(
+          transaction.expectedAmountCents ?? transaction.amountCents,
+        ),
+        due_date: transaction.dueDate ?? transaction.date,
+      })
+      .eq('id', transaction.id)
+      .select('*')
+      .single(),
+  )
+  return toTransaction(requireData(row, 'No se pudo registrar el pago.'))
+}
+
+export async function reopenObligation(transaction: Transaction): Promise<Transaction> {
+  const row = await unwrap(
+    requireSupabase()
+      .from('transactions')
+      .update({
+        status: 'pending',
+        paid_date: null,
+        date: transaction.dueDate ?? transaction.date,
+        amount: numericFromCents(transaction.expectedAmountCents ?? transaction.amountCents),
+      })
+      .eq('id', transaction.id)
+      .select('*')
+      .single(),
+  )
+  return toTransaction(requireData(row, 'No se pudo reabrir la obligación.'))
+}
+
+export async function moveTransactionPeriod(
+  id: string,
+  payPeriod: PayPeriod,
+  periodMonth: string,
+): Promise<Transaction> {
+  const row = await unwrap(
+    requireSupabase()
+      .from('transactions')
+      .update({ pay_period: payPeriod, period_month: periodMonth })
+      .eq('id', id)
+      .select('*')
+      .single(),
+  )
+  return toTransaction(requireData(row, 'No se pudo mover la obligación de quincena.'))
 }
 
 export async function deleteTransaction(id: string): Promise<void> {

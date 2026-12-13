@@ -5,6 +5,7 @@ import {
   deleteRecurringExpense,
   generateRecurringExpenses,
   listRecurringExpenses,
+  listRecurringPriceHistory,
   updateRecurringExpense,
   type RecurringExpenseInput,
 } from '@/services/recurring.service'
@@ -16,12 +17,20 @@ export function useRecurringExpenses() {
   })
 }
 
+export function useRecurringPriceHistory() {
+  return useQuery({
+    queryKey: queryKeys.recurringPriceHistory,
+    queryFn: listRecurringPriceHistory,
+  })
+}
+
 export function useCreateRecurringExpense() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: RecurringExpenseInput) => createRecurringExpense(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.recurringExpenses })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recurringPriceHistory })
       void queryClient.invalidateQueries({ queryKey: queryKeys.transactions })
     },
   })
@@ -39,6 +48,7 @@ export function useUpdateRecurringExpense() {
     }) => updateRecurringExpense(id, input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.recurringExpenses })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.recurringPriceHistory })
     },
   })
 }

@@ -9,6 +9,7 @@ export const transactionFormSchema = z.object({
   accountId: z.string().min(1, 'Selecciona una cuenta'),
   status: z.enum(['settled', 'pending']),
   expenseKind: z.enum(['variable', 'fixed']),
+  payPeriod: z.enum(['mid', 'end']),
   description: optionalTextSchema(500),
 })
 

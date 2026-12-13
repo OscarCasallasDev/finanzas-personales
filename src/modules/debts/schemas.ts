@@ -28,6 +28,7 @@ export const debtFormSchema = z
     dueDate: optionalDateSchema,
     installmentCount: optionalInstallments,
     installmentAmount: optionalAmount,
+    priority: z.enum(['low', 'normal', 'high', 'urgent']),
     description: optionalTextSchema(500),
   })
   .refine(

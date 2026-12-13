@@ -9,12 +9,16 @@ export type TransactionStatus = 'pending' | 'settled'
 export type ExpenseKind = 'fixed' | 'variable' | 'debt'
 export type RecurrenceFrequency = 'weekly' | 'biweekly' | 'monthly' | 'yearly'
 export type GoalStatus = 'active' | 'completed' | 'cancelled'
+export type PayPeriod = 'mid' | 'end'
+export type IncomeDayRule = 'day_15' | 'last_day'
+export type DebtPriority = 'low' | 'normal' | 'high' | 'urgent'
 
 export type ProfileRow = {
   id: string
   display_name: string | null
   currency: string
   timezone: string
+  phase2_seeded_at: string | null
   created_at: string
 }
 
@@ -88,6 +92,7 @@ export type RecurringExpenseRow = {
   end_date: string | null
   is_active: boolean
   description: string | null
+  pay_period: PayPeriod
   created_at: string
   updated_at: string
 }
@@ -104,6 +109,7 @@ export type RecurringExpenseInsert = {
   end_date?: string | null
   is_active?: boolean
   description?: string | null
+  pay_period?: PayPeriod
 }
 
 export type TransactionRow = {
@@ -121,6 +127,11 @@ export type TransactionRow = {
   description: string | null
   recurring_expense_id: string | null
   recurrence_key: string | null
+  pay_period: PayPeriod | null
+  period_month: string | null
+  due_date: string | null
+  expected_amount: number | null
+  paid_date: string | null
   created_at: string
   updated_at: string
 }
@@ -139,6 +150,11 @@ export type TransactionInsert = {
   description?: string | null
   recurring_expense_id?: string | null
   recurrence_key?: string | null
+  pay_period?: PayPeriod | null
+  period_month?: string | null
+  due_date?: string | null
+  expected_amount?: number | string | null
+  paid_date?: string | null
 }
 
 export type BudgetRow = {
@@ -218,6 +234,7 @@ export type DebtRow = {
   installment_count: number | null
   installment_amount: number | null
   description: string | null
+  priority: DebtPriority
   created_at: string
   updated_at: string
 }
@@ -232,6 +249,7 @@ export type DebtInsert = {
   installment_count?: number | null
   installment_amount?: number | string | null
   description?: string | null
+  priority?: DebtPriority
 }
 
 export type DebtPaymentRow = {
@@ -244,6 +262,205 @@ export type DebtPaymentRow = {
   transaction_id: string
   note: string | null
   created_at: string
+}
+
+export type IncomeScheduleRow = {
+  id: string
+  user_id: string
+  name: string
+  amount: number
+  day_rule: IncomeDayRule
+  category_id: string
+  account_id: string
+  is_active: boolean
+  start_date: string
+  end_date: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type IncomeScheduleInsert = {
+  user_id?: string
+  name: string
+  amount: number | string
+  day_rule: IncomeDayRule
+  category_id: string
+  account_id: string
+  is_active?: boolean
+  start_date?: string
+  end_date?: string | null
+}
+
+export type PayPeriodPlanRow = {
+  id: string
+  user_id: string
+  period_month: string
+  period: PayPeriod
+  expected_income_override: number | null
+  planned_savings: number
+  notes: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type PayPeriodPlanInsert = {
+  user_id?: string
+  period_month: string
+  period: PayPeriod
+  expected_income_override?: number | string | null
+  planned_savings?: number | string
+  notes?: string | null
+}
+
+export type BudgetAllocationRow = {
+  id: string
+  user_id: string
+  budget_id: string
+  period: PayPeriod
+  amount: number
+  created_at: string
+  updated_at: string
+}
+
+export type BudgetAllocationInsert = {
+  user_id?: string
+  budget_id: string
+  period: PayPeriod
+  amount: number | string
+}
+
+export type CreditCardRow = {
+  id: string
+  user_id: string
+  name: string
+  issuer: string
+  brand: string
+  last_four: string | null
+  statement_day: number
+  payment_due_day: number | null
+  statement_confirmed: boolean
+  payment_due_confirmed: boolean
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type CreditCardInsert = {
+  user_id?: string
+  name: string
+  issuer?: string
+  brand?: string
+  last_four?: string | null
+  statement_day: number
+  payment_due_day?: number | null
+  statement_confirmed?: boolean
+  payment_due_confirmed?: boolean
+  is_active?: boolean
+}
+
+export type CardInterestRateRow = {
+  id: string
+  user_id: string
+  card_id: string
+  monthly_rate: number
+  annual_effective_rate: number | null
+  effective_from: string
+  source: string | null
+  is_confirmed: boolean
+  created_at: string
+}
+
+export type CardInterestRateInsert = {
+  user_id?: string
+  card_id: string
+  monthly_rate: number | string
+  annual_effective_rate?: number | string | null
+  effective_from: string
+  source?: string | null
+  is_confirmed?: boolean
+}
+
+export type CardPurchaseRow = {
+  id: string
+  user_id: string
+  card_id: string
+  name: string
+  capital: number
+  installments: number
+  purchase_date: string | null
+  first_statement_date: string | null
+  bank_installment_amount: number | null
+  interest_rate_id: string | null
+  notes: string | null
+  is_cancelled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type CardPurchaseInsert = {
+  user_id?: string
+  card_id: string
+  name: string
+  capital: number | string
+  installments: number
+  purchase_date?: string | null
+  first_statement_date?: string | null
+  bank_installment_amount?: number | string | null
+  interest_rate_id?: string | null
+  notes?: string | null
+  is_cancelled?: boolean
+}
+
+export type CardInstallmentActualRow = {
+  id: string
+  user_id: string
+  purchase_id: string
+  installment_number: number
+  statement_date: string | null
+  due_date: string | null
+  principal: number
+  interest: number
+  total: number
+  paid_date: string | null
+  note: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type CardInstallmentActualInsert = {
+  user_id?: string
+  purchase_id: string
+  installment_number: number
+  statement_date?: string | null
+  due_date?: string | null
+  principal: number | string
+  interest: number | string
+  total: number | string
+  paid_date?: string | null
+  note?: string | null
+}
+
+export type CardPaymentRow = {
+  id: string
+  user_id: string
+  card_id: string
+  amount: number
+  principal_amount: number
+  interest_amount: number
+  date: string
+  account_id: string
+  transaction_id: string
+  note: string | null
+  created_at: string
+}
+
+export type RecurringExpensePriceHistoryRow = {
+  id: string
+  user_id: string
+  recurring_expense_id: string
+  previous_amount: number | null
+  new_amount: number
+  changed_at: string
 }
 
 type EmptyRelationships = []
@@ -279,7 +496,11 @@ export type Database = {
       profiles: {
         Row: ProfileRow
         Insert: { id: string; display_name?: string | null }
-        Update: { display_name?: string | null; currency?: string; timezone?: string }
+        Update: {
+          display_name?: string | null
+          currency?: string
+          timezone?: string
+        }
         Relationships: EmptyRelationships
       }
       budget_settings: {
@@ -355,6 +576,75 @@ export type Database = {
         Update: { note?: string | null }
         Relationships: EmptyRelationships
       }
+      income_schedules: {
+        Row: IncomeScheduleRow
+        Insert: IncomeScheduleInsert
+        Update: Partial<IncomeScheduleInsert>
+        Relationships: EmptyRelationships
+      }
+      pay_period_plans: {
+        Row: PayPeriodPlanRow
+        Insert: PayPeriodPlanInsert
+        Update: Partial<PayPeriodPlanInsert>
+        Relationships: EmptyRelationships
+      }
+      budget_allocations: {
+        Row: BudgetAllocationRow
+        Insert: BudgetAllocationInsert
+        Update: Partial<BudgetAllocationInsert>
+        Relationships: EmptyRelationships
+      }
+      credit_cards: {
+        Row: CreditCardRow
+        Insert: CreditCardInsert
+        Update: Partial<CreditCardInsert>
+        Relationships: EmptyRelationships
+      }
+      card_interest_rates: {
+        Row: CardInterestRateRow
+        Insert: CardInterestRateInsert
+        Update: Partial<CardInterestRateInsert>
+        Relationships: EmptyRelationships
+      }
+      card_purchases: {
+        Row: CardPurchaseRow
+        Insert: CardPurchaseInsert
+        Update: Partial<CardPurchaseInsert>
+        Relationships: EmptyRelationships
+      }
+      card_installment_actuals: {
+        Row: CardInstallmentActualRow
+        Insert: CardInstallmentActualInsert
+        Update: Partial<CardInstallmentActualInsert>
+        Relationships: EmptyRelationships
+      }
+      card_payments: {
+        Row: CardPaymentRow
+        Insert: {
+          user_id?: string
+          card_id: string
+          amount: number | string
+          principal_amount: number | string
+          interest_amount?: number | string
+          date?: string
+          account_id: string
+          transaction_id: string
+          note?: string | null
+        }
+        Update: { note?: string | null }
+        Relationships: EmptyRelationships
+      }
+      recurring_expense_price_history: {
+        Row: RecurringExpensePriceHistoryRow
+        Insert: {
+          user_id?: string
+          recurring_expense_id: string
+          previous_amount?: number | string | null
+          new_amount: number | string
+        }
+        Update: { note?: never }
+        Relationships: EmptyRelationships
+      }
     }
     Views: Record<string, never>
     Functions: {
@@ -369,6 +659,25 @@ export type Database = {
         Args: { p_year: number; p_month: number }
         Returns: number
       }
+      register_card_payment: {
+        Args: {
+          p_card_id: string
+          p_amount: number | string
+          p_interest?: number | string
+          p_date?: string
+          p_account_id: string
+          p_note?: string | null
+        }
+        Returns: string
+      }
+      delete_card_payment: {
+        Args: { p_payment_id: string }
+        Returns: undefined
+      }
+      seed_phase2_data: {
+        Args: Record<string, never>
+        Returns: number
+      }
     }
     Enums: {
       account_type: AccountType
@@ -379,6 +688,9 @@ export type Database = {
       expense_kind: ExpenseKind
       recurrence_frequency: RecurrenceFrequency
       goal_status: GoalStatus
+      pay_period: PayPeriod
+      income_day_rule: IncomeDayRule
+      debt_priority: DebtPriority
     }
     CompositeTypes: Record<string, never>
   }

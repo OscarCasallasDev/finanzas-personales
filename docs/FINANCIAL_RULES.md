@@ -113,3 +113,87 @@ Un movimiento pertenece al período de su fecha original, siempre.
 - Año y mes son dinámicos (2000–2100 en base de datos). Sin valores fijos por año.
 - Cambiar de período no altera datos; solo filtra lecturas.
 - "Hoy" siempre en `America/Bogota`, representado como fecha sin hora.
+
+## 12. Control quincenal (fase 2)
+
+- Dos pagos por mes: **quincena del 15** (día 15) y **fin de mes** (último día, 28/29/30/31
+  según el mes y año bisiesto).
+- Ventana de obligaciones: el 15 cubre del día 15 al último día del mes ancla; fin de mes
+  cubre los días 1 a 14 del mes siguiente. El mes ancla es el mes del pago.
+- Cada movimiento de ingreso/gasto guarda `pay_period` y `period_month` (día 1 del mes
+  ancla). Si faltan, se derivan de la fecha: día ≥ 15 → quincena 15; día ≤ 14 → fin de mes
+  del mes anterior. Un ingreso del último día se clasifica como fin de mes.
+- Una obligación puede moverse de quincena sin cambiar su fecha de vencimiento; se actualizan
+  `pay_period` y `period_month`.
+- **Ingreso esperado** = suma de `income_schedules` activos cuyo día de pago cae en la
+  quincena (o ingresos pendientes si no hay planificación). No es dinero recibido.
+- **Dinero disponible de la quincena** =
+  ingresos recibidos − gastos pagados − obligaciones pendientes − reserva de tarjeta −
+  deudas personales con vencimiento en la ventana − aportes de ahorro.
+  Las obligaciones pendientes son reservas virtuales: no modifican el saldo bancario hasta
+  pagarse. Una transferencia interna no es ingreso/gasto. Los aportes de ahorro se descuentan
+  una sola vez (sean reservados o transferidos).
+- **Comprometido** = obligaciones pendientes + reserva de tarjeta + deudas con vencimiento.
+  **Reservado** = comprometido + ahorro del período.
+- Los presupuestos mensuales se reparten con `budget_allocations` (quincena 15 / fin de mes).
+  Una asignación no puede superar lo que queda del presupuesto mensual en la UI; el gasto se
+  imputa a la quincena del movimiento.
+- La meta de ahorro es explícita (`pay_period_plans.planned_savings`). Nunca se asigna
+  automáticamente el 20%: primero se muestran obligaciones y disponible.
+- Los gastos fijos generan una sola ocurrencia por plantilla y fecha (clave de recurrencia
+  única). Al pagar se guardan fecha real, valor real y cuenta; el esperado queda en
+  `expected_amount`. No se crea otro movimiento.
+
+## 13. Tarjeta de crédito (fase 2)
+
+- Una compra de tarjeta es una **deuda**, no un gasto de efectivo. No se inserta en
+  `transactions` al comprarla.
+- La proyección se calcula con amortización francesa de cuota fija:
+  `cuota = capital × i / (1 − (1+i)^−n)`, con `i = tasa mensual / 100`.
+  Interés del período = saldo × i; capital = cuota − interés. La última cuota ajusta el saldo.
+  Redondeo uniforme al peso colombiano (100 centavos).
+- Cada compra tiene capital, cuotas, fecha de compra, primer extracto, cuota informada por el
+  banco y una tasa configurable (`card_interest_rates`). La tasa inicial es 2,10% mensual /
+  28,31% E.A., vigente desde 2026-11-01, fuente tarifario BBVA noviembre 2026 y **no
+  confirmada** para diciembre.
+- La fecha de corte es el día 30 (no confirmada). La fecha límite de pago está pendiente. Sin
+  fecha de pago no se asigna reserva de tarjeta a una quincena ni aparece en el calendario.
+- **Proyección ≠ realidad.** Los valores reales facturados por cuota se guardan en
+  `card_installment_actuals` y prevalecen sobre la proyección. Si el banco cambia la cuota,
+  el dato real manda.
+- **Pago de tarjeta**: RPC atómica crea un gasto pagado (salida real de efectivo) y una fila
+  en `card_payments`; solo la porción de capital reduce el capital pendiente. El interés
+  pagado se registra aparte y no reduce capital. Eliminar el pago revierte ambos registros.
+  El gasto y el capital pendiente son reportes distintos; no se suman dos veces.
+- Los escenarios A–D son proyecciones: A cuotas normales; B abono adicional al mayor saldo;
+  C prioriza una compra; D reparte el abono. Se asume que el abono extra reduce plazo
+  (supuesto de simulación); las condiciones y canales de BBVA prevalecen. La cifra de interés
+  no basta para recomendar: se muestra el flujo mensual y un límite orientativo (por defecto
+  $200.000, editable; no bloquea).
+- Las compras iniciales son Boletas $776.500/6, La Capilla $253.000/5 y Gasolina $47.800/4
+  (capital real provisional; valor redondeado informado $48.000). Sus fechas de compra y
+  primeros extractos quedan pendientes salvo Gasolina (2026-12-11).
+
+## 14. Datos iniciales y calendario
+
+- La carga inicial es una acción manual e idempotente por identidad (`seed_phase2_data`).
+  Crea: 2 ingresos planificados de $500.000, ChatGPT $21.000, Movistar $50.000,
+  OpenCode $36.000, Spotify $13.000, Google One $20.000, deudas Persona J $200.000 /
+  Mamá $50.000 / Andrés $20.000 y la tarjeta BBVA con las 3 compras + tasa.
+- No marca ingresos como recibidos ni obligaciones como pagadas. Genera obligaciones
+  pendientes del mes actual y siguiente, sin duplicados.
+- El marcador `profiles.phase2_seeded_at` evita recrear datos si se vuelve a pulsar.
+- No se ejecuta automáticamente para visitantes: evita cargar información personal en
+  identidades anónimas ajenas.
+- El calendario combina ingresos planificados/recibidos, gastos y obligaciones, deudas,
+  cuotas de tarjeta con fecha y aportes/ahorros planificados. Las cuotas de tarjeta sin fecha
+  de pago no se inventan: aparecen como pendientes de configuración.
+
+## 15. Redondeo y pruebas
+
+- Centavos enteros en TypeScript; `numeric(14,2)` en PostgreSQL; redondeo al peso en cuotas de
+  tarjeta (`roundToPeso`). No se suman intereses proyectados a movimientos reales.
+- Las pruebas unitarias cubren quincenas, meses de 28/29/30/31 días, disponibilidad, reservas,
+  presupuestos, amortización francesa, fechas de corte/pago, abonos y escenarios.
+- La suite SQL valida RLS, RPC, triggers, seed idempotente, tarjeta y generación recurrente.
+

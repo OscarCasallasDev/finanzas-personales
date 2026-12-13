@@ -49,7 +49,7 @@ import {
   filterTransactions,
   sortTransactionsDesc,
 } from '@/domain/financial'
-import { formatDateShort } from '@/lib/dates'
+import { formatDateShort, todayISO } from '@/lib/dates'
 import { formatCOP, sumCents } from '@/lib/money'
 import { toErrorMessage } from '@/lib/utils'
 import type { Transaction } from '@/types/domain'
@@ -70,6 +70,11 @@ function toInput(transaction: Transaction): TransactionInput {
     categoryId: transaction.categoryId ?? '',
     expenseKind: 'variable',
     description: transaction.description,
+    payPeriod: transaction.payPeriod,
+    periodMonth: transaction.periodMonth,
+    dueDate: transaction.dueDate,
+    expectedAmountCents: transaction.expectedAmountCents,
+    paidDate: transaction.paidDate,
   }
 }
 
@@ -140,7 +145,14 @@ export function ExpensesPage() {
 
   const markStatus = (transaction: Transaction, status: 'pending' | 'settled') => {
     updateMutation.mutate(
-      { id: transaction.id, input: { ...toInput(transaction), status } },
+      {
+        id: transaction.id,
+        input: {
+          ...toInput(transaction),
+          status,
+          paidDate: status === 'settled' ? todayISO() : null,
+        },
+      },
       {
         onSuccess: () =>
           toast.success(status === 'settled' ? 'Gasto marcado como pagado.' : 'Gasto marcado como pendiente.'),

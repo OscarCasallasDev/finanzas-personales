@@ -144,7 +144,7 @@ export function TransactionFields({
 
       {!compact && (
         <>
-          <div className={type === 'expense' ? 'grid gap-4 sm:grid-cols-2' : ''}>
+          <div className={type === 'expense' ? 'grid gap-4 sm:grid-cols-3' : 'grid gap-4 sm:grid-cols-2'}>
             <FormField
               label={type === 'income' ? 'Estado del ingreso' : 'Estado del gasto'}
               htmlFor="transaction-status"
@@ -170,6 +170,29 @@ export function TransactionFields({
                           <SelectItem value="pending">Pendiente de pago</SelectItem>
                         </>
                       )}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </FormField>
+
+            <FormField
+              label="Quincena responsable"
+              htmlFor="transaction-period"
+              error={errors.payPeriod?.message}
+              hint="Define de qué pago sale el dinero."
+            >
+              <Controller
+                control={form.control}
+                name="payPeriod"
+                render={({ field }) => (
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <SelectTrigger id="transaction-period">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="mid">Quincena del 15</SelectItem>
+                      <SelectItem value="end">Fin de mes</SelectItem>
                     </SelectContent>
                   </Select>
                 )}

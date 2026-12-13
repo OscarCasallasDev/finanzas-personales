@@ -3,9 +3,10 @@
 ## 1. Proyecto
 
 Aplicación web personal de finanzas en pesos colombianos (COP). Registra ingresos,
-gastos fijos y variables, cuentas con transferencias, presupuestos, metas de ahorro,
-deudas y reportes. Usa autenticación anónima de Supabase (sin pantalla de login) y RLS
-por identidad anónima. Uso previsto: una persona, desde 2027 en adelante.
+gastos fijos y variables, cuentas con transferencias, presupuestos mensuales y por quincena,
+metas de ahorro, deudas personales, tarjeta de crédito, calendario y reportes. Usa
+autenticación anónima de Supabase (sin pantalla de login) y RLS por identidad anónima.
+Uso previsto: una persona, desde 2027 en adelante.
 
 ## 2. Stack
 
@@ -22,6 +23,7 @@ date-fns · Supabase (PostgreSQL + Auth anónima) · Vitest · PWA (vite-plugin-
 | `npm run lint` | ESLint de todo el proyecto |
 | `npm test` | Vitest (dominio financiero) |
 | `npm run test:sql` | Migración + RLS + RPC sobre PostgreSQL embebido (PGlite) |
+| `npm run check:supabase` | Verificación real: sesión anónima + lectura de tablas/RPC |
 | `npm run build` | Typecheck + build de producción |
 | `npm run preview` | Sirve `dist/` |
 
@@ -60,6 +62,12 @@ Reglas:
   desplazar días. "Hoy" se calcula en `America/Bogota` (`src/lib/dates.ts`).
 - El período seleccionado (año/mes) es solo un filtro de UI: nunca modifica fechas ni
   registros. No codificar 2027 como único año.
+- Quincenas: `pay_period` (`mid`/`end`) + `period_month` (día 1 del mes ancla). El 15 cubre
+  15→fin de mes; fin de mes cubre 1→14 del mes siguiente. Toda regla está en
+  `src/domain/pay-periods.ts`.
+- Tarjeta: compras = deuda; pagos = gasto + reducción de capital. Proyecciones/intereses
+  estimados no son movimientos. Amortización francesa y redondeo al peso en
+  `src/domain/credit-card.ts`.
 - Reglas financieras canónicas: `docs/FINANCIAL_RULES.md`. Leerlas antes de tocar cálculos.
 
 ## 6. Seguridad
@@ -68,6 +76,8 @@ Reglas:
   en el frontend.
 - Toda tabla nueva debe: `enable row level security`, políticas por `user_id = (select auth.uid())`
   y `grant` explícito a `authenticated`. Sin políticas abiertas.
+- Los datos personales iniciales (`seed_phase2_data`) solo se cargan con acción manual del
+  usuario; nunca automáticamente para visitantes. Es idempotente por `profiles.phase2_seeded_at`.
 - El cliente usa la sesión anónima persistida por `@supabase/supabase-js`. No hay login,
   registro, logout ni selector de perfiles.
 - Operaciones multi-fila: función SQL `security invoker` con validaciones, no `security definer`
@@ -90,9 +100,11 @@ Reglas:
   ingresos recibidos vs esperados, gastos pagados vs pendientes, saldos, transferencias
   (no alteran patrimonio), filtros mensuales/anuales, presupuestos y alertas 80/100/excedido,
   recurrencias idempotentes, deudas y aportes de ahorro sin doble conteo, precisión monetaria.
-- `npm run test:sql` ejecuta la migración real sobre PostgreSQL embebido (PGlite) con
-  stubs de `auth.uid()`/roles y valida RLS, RPC atómicas, triggers e idempotencia (30
-  comprobaciones). Es una aproximación local: no sustituye la verificación en Supabase.
+- `npm run test:sql` ejecuta las dos migraciones reales sobre PostgreSQL embebido (PGlite)
+  con stubs de `auth.uid()`/roles y valida RLS, RPC atómicas, triggers, seed idempotente,
+  quincenas y tarjeta (39 comprobaciones). Es una aproximación local: no sustituye la
+  verificación en Supabase.
+- `npm test` incluye 61 pruebas unitarias (dominio, quincenas, tarjeta y dinero).
 - Las RPC y RLS también se validan contra Supabase real con el checklist de
   `docs/MANUAL_TESTS.md` (no hay credenciales en el repo; no simular resultados).
 - No agregar dependencias de testing sin necesidad.

@@ -13,7 +13,7 @@ actualizar este mapa en el mismo cambio.
 | `README.md` | Instalación, conexión de Supabase, despliegue, respaldos y alcance. |
 | `docs/FINANCIAL_RULES.md` | Reglas canónicas de cálculo y fuentes de verdad. |
 | `docs/MANUAL_TESTS.md` | Checklist de verificación de RLS/RPC contra Supabase real. |
-| `.env.example` | Variables de entorno requeridas (sin credenciales). |
+| `.env.example` | Variables de entorno requeridas (sin credenciales). `.env.local` es local e ignorado por git. |
 | `vercel.json` | Reescritura SPA, build y cabeceras de caché. |
 | `vite.config.ts` | React, Tailwind, PWA, alias `@/` y configuración de Vitest. |
 | `tsconfig.json`, `tsconfig.app.json`, `tsconfig.node.json` | TypeScript estricto y alias. |
@@ -21,7 +21,7 @@ actualizar este mapa en el mismo cambio.
 | `package.json` | Dependencias y scripts (`dev`, `build`, `lint`, `test`, `typecheck`). |
 | `index.html` | HTML base, metadatos PWA y tema oscuro. |
 | `scripts/validate-sql.mjs` | Test de integración SQL: migración + RLS + RPC en PostgreSQL embebido (PGlite). |
-
+| `scripts/check-supabase.mjs` | Verificación real de `.env.local`: auth anónima + lecturas de tablas y RPC, sin secretos en salida. |
 ## Assets públicos
 
 | Ruta | Responsabilidad |
@@ -34,14 +34,19 @@ actualizar este mapa en el mismo cambio.
 
 | Ruta | Responsabilidad |
 | --- | --- |
-| `supabase/migrations/20261201090000_init_finanzas.sql` | Esquema completo: enums, tablas, constraints, índices, triggers, semilla, RPC atómicas, RLS, grants. |
+| `supabase/migrations/20261201090000_init_finanzas.sql` | Esquema base: enums, tablas, constraints, índices, triggers, semilla, RPC atómicas, RLS, grants. |
+| `supabase/migrations/20261212180000_phase2_quincenas_tarjeta.sql` | Fase 2: quincenas, planes, asignaciones de presupuesto, tarjeta, tasas, compras, cuotas reales, pagos de tarjeta, historial de precios, seed inicial, RLS y RPC nuevas. |
 
 Tablas: `profiles`, `budget_settings`, `accounts`, `categories`, `recurring_expenses`,
-`transactions`, `budgets`, `savings_goals`, `savings_contributions`, `debts`, `debt_payments`.
+`transactions`, `budgets`, `savings_goals`, `savings_contributions`, `debts`, `debt_payments`,
+`income_schedules`, `pay_period_plans`, `budget_allocations`, `credit_cards`,
+`card_interest_rates`, `card_purchases`, `card_installment_actuals`, `card_payments`,
+`recurring_expense_price_history`.
 
 RPC: `create_transfer`, `register_debt_payment`, `delete_debt_payment`, `delete_debt`,
 `register_savings_contribution`, `delete_savings_contribution`, `delete_savings_goal`,
-`generate_recurring_expenses`, `recurring_due_dates`.
+`generate_recurring_expenses`, `recurring_due_dates`, `register_card_payment`,
+`delete_card_payment`, `seed_phase2_data`.
 
 ## Entrada de la aplicación
 
@@ -74,7 +79,12 @@ RPC: `create_transfer`, `register_debt_payment`, `delete_debt_payment`, `delete_
 | `src/lib/labels.ts` | Etiquetas en español de enums. |
 | `src/lib/utils.ts` | `cn`, `AppError`, traducción de errores, descarga de archivos. |
 | `src/domain/financial.ts` | Cálculos puros: saldos, resúmenes, presupuestos, ahorros, deudas, recurrencias. |
-| `src/domain/financial.test.ts` | 28 pruebas de las reglas financieras. |
+| `src/domain/financial.test.ts` | 28 pruebas de las reglas financieras base. |
+| `src/domain/pay-periods.ts` | Ventanas quincenales, asignación de fecha/quincena, disponibilidad, presupuestos por período y reservas de deuda. |
+| `src/domain/pay-periods.test.ts` | 14 pruebas de meses 28/29/30/31, quincenas, disponibilidad y presupuestos. |
+| `src/domain/credit-card.ts` | Amortización francesa, fechas de corte/pago, proyecciones, cuotas reales, resumen y simulador A–D. |
+| `src/domain/credit-card.test.ts` | 13 pruebas de cuotas, intereses, fechas, pagos y escenarios. |
+| `src/domain/financial-calendar.ts` | Construcción de eventos del calendario a partir de datos reales/proyecciones separadas. |
 
 ### Servicios (único acceso a Supabase)
 
@@ -84,7 +94,13 @@ RPC: `create_transfer`, `register_debt_payment`, `delete_debt_payment`, `delete_
 | `src/services/mappers.ts` | Fila SQL (snake_case/numeric) → dominio (camelCase/centavos). |
 | `src/services/accounts.service.ts` | CRUD de cuentas y archivado. |
 | `src/services/categories.service.ts` | CRUD lógico de categorías. |
-| `src/services/transactions.service.ts` | Ingresos/gastos, eliminación y RPC de transferencia. |
+| `src/services/transactions.service.ts` | Ingresos/gastos, periodos, pago/reversión de obligaciones, mudanza de quincena y RPC de transferencia. |
+| `src/services/income-schedules.service.ts` | CRUD de ingresos planificados (día 15/último día). |
+| `src/services/pay-period-plans.service.ts` | Planes por quincena (ingreso esperado y ahorro planificado). |
+| `src/services/budget-allocations.service.ts` | Reparto del presupuesto mensual entre quincenas. |
+| `src/services/credit-cards.service.ts` | Tarjetas, tasas, compras, cuotas reales, pagos y RPC de pago de tarjeta. |
+| `src/services/seed.service.ts` | Carga manual e idempotente de los datos iniciales. |
+| `src/services/profile.service.ts` | Perfil y marcador de carga inicial. |
 | `src/services/budgets.service.ts` | Presupuestos por año, upsert y preferencias 50/30/20. |
 | `src/services/recurring.service.ts` | Plantillas recurrentes y generación idempotente. |
 | `src/services/savings.service.ts` | Metas, aportes y RPC de eliminación en cascada. |
@@ -99,7 +115,13 @@ RPC: `create_transfer`, `register_debt_payment`, `delete_debt_payment`, `delete_
 | `src/hooks/use-period.tsx` | Contexto de año/mes persistido en localStorage. |
 | `src/hooks/use-accounts.ts` | Consultas/mutaciones de cuentas. |
 | `src/hooks/use-categories.ts` | Consultas/mutaciones de categorías. |
-| `src/hooks/use-transactions.ts` | Movimientos y transferencias con invalidación. |
+| `src/hooks/use-transactions.ts` | Movimientos, transferencias, pago de obligación y cambio de quincena. |
+| `src/hooks/use-income-schedules.ts` | Ingresos planificados. |
+| `src/hooks/use-pay-period-plans.ts` | Planes de quincena. |
+| `src/hooks/use-budget-allocations.ts` | Asignaciones de presupuesto por quincena. |
+| `src/hooks/use-credit-cards.ts` | Tarjeta, tasas, compras, cuotas reales y pagos. |
+| `src/hooks/use-profile.ts` | Perfil, marcador de seed y utilidades de invalidación. |
+| `src/hooks/use-seed.ts` | Carga de datos iniciales. |
 | `src/hooks/use-budgets.ts` | Presupuestos y preferencias. |
 | `src/hooks/use-recurring.ts` | Plantillas y generación mensual. |
 | `src/hooks/use-savings.ts` | Metas y aportes. |
@@ -134,6 +156,7 @@ RPC: `create_transfer`, `register_debt_payment`, `delete_debt_payment`, `delete_
 | `src/components/shared/stat-card.tsx` | Tarjeta de indicador con tendencia. |
 | `src/components/shared/states.tsx` | Vacío, error, carga (tarjetas/bloques). |
 | `src/components/shared/transaction-list-item.tsx` | Fila de movimiento reutilizable. |
+| `src/components/shared/seed-initial-data.tsx` | Carga manual de los datos iniciales con confirmación. |
 
 ### Layout
 
@@ -148,8 +171,19 @@ RPC: `create_transfer`, `register_debt_payment`, `delete_debt_payment`, `delete_
 
 | Ruta | Responsabilidad |
 | --- | --- |
-| `src/modules/dashboard/pages/dashboard-page.tsx` | Dashboard: indicadores, pendientes, movimientos y saldos. |
+| `src/modules/dashboard/pages/dashboard-page.tsx` | Dashboard: mes, quincena actual, próximos pagos, categorías, tarjeta y acciones rápidas. |
 | `src/modules/dashboard/components/dashboard-charts.tsx` | Gráficos de ingresos/gastos, categorías, balance y ahorro. |
+| `src/modules/quincenas/pages/quincenas-page.tsx` | Mis quincenas: plan, obligaciones, presupuestos repartidos y distribución. |
+| `src/modules/quincenas/schemas.ts` | Validaciones de ingresos planificados, plan y asignación. |
+| `src/modules/quincenas/components/income-schedule-dialog.tsx` | Alta/edición de ingreso planificado. |
+| `src/modules/quincenas/components/period-plan-dialog.tsx` | Ingreso esperado y ahorro planificado por quincena. |
+| `src/modules/quincenas/components/budget-allocation-dialog.tsx` | Reparto mensual por quincena. |
+| `src/modules/credit-card/pages/credit-card-page.tsx` | Tarjeta: compras, proyección, tasas, pagos y simulador. |
+| `src/modules/credit-card/schemas.ts` | Validaciones de tarjeta, tasa, compra, pago y cuota real. |
+| `src/modules/credit-card/components/card-settings-dialogs.tsx` | Tarjeta y tasas. |
+| `src/modules/credit-card/components/card-purchase-dialogs.tsx` | Compra, pago, cuotas reales y listado por compra. |
+| `src/modules/calendar/pages/financial-calendar-page.tsx` | Calendario mensual con filtros por tipo y quincena. |
+| `src/modules/expenses/components/obligation-payment-dialog.tsx` | Pago real de obligación con fecha, valor y cuenta. |
 | `src/modules/transactions/schemas.ts` | Validaciones de movimientos y transferencias. |
 | `src/modules/transactions/components/transaction-fields.tsx` | Campos compartidos de ingreso/gasto. |
 | `src/modules/transactions/components/transaction-form-dialog.tsx` | Alta/edición de ingreso o gasto. |
@@ -195,8 +229,11 @@ páginas (modules/*/pages)
 ```
 
 - `reports-page` reutiliza los gráficos de `dashboard` y `domain/financial`.
+- `quincenas-page` combina `domain/pay-periods`, `domain/credit-card`, presupuestos y deudas.
+- `calendar-page` usa `domain/financial-calendar` y `domain/credit-card`.
+- `settings-page` y `dashboard` usan `SeedInitialDataCard` (carga manual).
 - `settings-page` reutiliza el diálogo de distribución de `budgets`.
-- `expenses` reutiliza `TransactionFormDialog`; `app-shell` usa `QuickAddDialog`.
+- `expenses` reutiliza `TransactionFormDialog` y `ObligationPaymentDialog`; `app-shell` usa `QuickAddDialog`.
 - `domain/financial.ts` no importa React, Supabase ni servicios; solo tipos y `lib/`.
 - Los saldos, resúmenes y progresos se derivan de datos ya cargados; no existen columnas de
   saldo calculado en la base de datos (única fuente de verdad en movimientos).

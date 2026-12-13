@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { ArrowUpRight, ChartPie, LayoutDashboard, Menu, Plus, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, CalendarRange, LayoutDashboard, Menu, Plus, type LucideIcon } from 'lucide-react'
 import { MOBILE_EXTRA_ITEMS } from '@/app/navigation'
 import {
   Dialog,
@@ -50,7 +50,7 @@ export function MobileNav({ onQuickAdd }: { onQuickAdd: () => void }) {
       <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-border/80 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
         <div className="mx-auto grid max-w-md grid-cols-5 items-center px-2">
           <MobileLink to="/" label="Inicio" icon={LayoutDashboard} end />
-          <MobileLink to="/gastos" label="Gastos" icon={ArrowUpRight} />
+          <MobileLink to="/quincenas" label="Quincenas" icon={CalendarRange} />
           <div className="flex justify-center">
             <button
               type="button"
@@ -61,7 +61,7 @@ export function MobileNav({ onQuickAdd }: { onQuickAdd: () => void }) {
               <Plus className="size-6" />
             </button>
           </div>
-          <MobileLink to="/presupuestos" label="Presupuesto" icon={ChartPie} />
+          <MobileLink to="/gastos" label="Gastos" icon={ArrowUpRight} />
           <button
             type="button"
             onClick={() => setMoreOpen(true)}

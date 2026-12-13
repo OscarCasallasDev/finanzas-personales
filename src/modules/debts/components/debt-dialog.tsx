@@ -13,9 +13,17 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input, Textarea } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useToast } from '@/components/ui/toast'
 import { useCreateDebt, useUpdateDebt } from '@/hooks/use-debts'
 import { todayISO } from '@/lib/dates'
+import { DEBT_PRIORITY_LABELS } from '@/lib/labels'
 import { formatCentsForInput, parseAmountInput, parseAmountOrZero } from '@/lib/money'
 import { toErrorMessage } from '@/lib/utils'
 import type { Debt } from '@/types/domain'
@@ -33,6 +41,7 @@ function buildDefaults(debt?: Debt | null): DebtFormValues {
       debt?.installmentAmountCents != null
         ? formatCentsForInput(debt.installmentAmountCents)
         : '',
+    priority: debt?.priority ?? 'normal',
     description: debt?.description ?? '',
   }
 }
@@ -85,6 +94,7 @@ export function DebtDialog({
           ? installmentAmountCents
           : null,
       description: values.description ?? null,
+      priority: values.priority,
     }
 
     try {
@@ -234,6 +244,32 @@ export function DebtDialog({
               />
             </FormField>
           </div>
+
+          <FormField
+            label="Prioridad"
+            htmlFor="debt-priority"
+            error={form.formState.errors.priority?.message}
+            hint="Ayuda a decidir el orden de pago."
+          >
+            <Controller
+              control={form.control}
+              name="priority"
+              render={({ field }) => (
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <SelectTrigger id="debt-priority">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(DEBT_PRIORITY_LABELS).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+          </FormField>
 
           <FormField label="Descripción (opcional)" htmlFor="debt-description">
             <Controller

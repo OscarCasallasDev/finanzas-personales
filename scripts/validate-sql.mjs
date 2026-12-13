@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 
 /**
@@ -35,6 +35,7 @@ async function count(sql) {
 
 const userA = '11111111-1111-4111-8111-111111111111'
 const userB = '22222222-2222-4222-8222-222222222222'
+const userC = '33333333-3333-4333-8333-333333333333'
 
 try {
   await db.exec(`
@@ -51,28 +52,37 @@ try {
   `)
   ok('stubs de auth')
 
-  const migration = readFileSync(
-    'supabase/migrations/20261201090000_init_finanzas.sql',
-    'utf8',
-  ).replace(/create extension if not exists pgcrypto;/i, '')
-  await db.exec(migration)
-  ok('migración ejecutada')
+  const migrationFiles = readdirSync('supabase/migrations')
+    .filter((file) => file.endsWith('.sql'))
+    .sort()
+  for (const file of migrationFiles) {
+    const sql = readFileSync(`supabase/migrations/${file}`, 'utf8').replace(
+      /create extension if not exists pgcrypto;/i,
+      '',
+    )
+    await db.exec(sql)
+  }
+  ok(`migraciones aplicadas (${migrationFiles.length})`)
 
   const tables = await count(`
     select count(*) from pg_tables
     where schemaname = 'public' and rowsecurity = true
   `)
-  if (tables !== 11) throw new Error(`Se esperaban 11 tablas con RLS y hay ${tables}`)
-  ok('RLS en 11 tablas')
+  if (tables !== 20) throw new Error(`Se esperaban 20 tablas con RLS y hay ${tables}`)
+  ok('RLS en 20 tablas')
 
-  await db.exec(`insert into auth.users(id) values ('${userA}'), ('${userB}');`)
+  const policies = await count(`select count(*) from pg_policies where schemaname = 'public'`)
+  if (policies !== 80) throw new Error(`Se esperaban 80 políticas y hay ${policies}`)
+  ok('80 políticas RLS')
+
+  await db.exec(`insert into auth.users(id) values ('${userA}'), ('${userB}'), ('${userC}');`)
   const seededCategories = await count(
     `select count(*) from public.categories where user_id = '${userA}'`,
   )
   const seededAccounts = await count(
     `select count(*) from public.accounts where user_id = '${userA}'`,
   )
-  if (seededCategories !== 15) throw new Error(`categorías semilla: ${seededCategories}`)
+  if (seededCategories !== 16) throw new Error(`categorías semilla: ${seededCategories}`)
   if (seededAccounts !== 1) throw new Error(`cuentas semilla: ${seededAccounts}`)
   ok('semilla del nuevo usuario', `${seededCategories} categorías, ${seededAccounts} cuenta`)
 
@@ -196,12 +206,12 @@ try {
   if (savingsTx !== 1) throw new Error('no se creó la transferencia del aporte')
   ok('aporte de ahorro transferido')
 
-  const recurring = await db.query(
+  const recurringTemplate = await db.query(
     `insert into public.recurring_expenses (name, expected_amount, category_id, account_id, frequency, due_day, start_date)
      values ('Arriendo', 500000, $1, $2, 'monthly', 31, '2027-01-01') returning id`,
     [expenseCategoryId, cashId],
   )
-  const recurringId = recurring.rows[0].id
+  const recurringId = recurringTemplate.rows[0].id
   const firstGeneration = await count(`select public.generate_recurring_expenses(2027, 2)`)
   const secondGeneration = await count(`select public.generate_recurring_expenses(2027, 2)`)
   const occurrences = await count(
@@ -327,7 +337,7 @@ try {
   const bTransactions = await count(`select count(*) from public.transactions`)
   const bCategories = await count(`select count(*) from public.categories`)
   if (bTransactions !== 0) throw new Error(`RLS filtró mal: ${bTransactions} movimientos`)
-  if (bCategories !== 15) throw new Error(`RLS filtró mal categorías: ${bCategories}`)
+  if (bCategories !== 16) throw new Error(`RLS filtró mal categorías: ${bCategories}`)
   await expectError('inserción con user_id ajeno', async () => {
     await db.query(
       `insert into public.accounts (user_id, name, type) values ('${userA}', 'Intruso', 'cash')`,
@@ -346,6 +356,114 @@ try {
   )
   if (leaked.rows.length !== 0) throw new Error('RLS filtró mal: se ven movimientos ajenos')
   ok('consulta de registros ajenos filtrada por RLS')
+
+  // -------------------------------------------------------------------
+  // Fase 2: datos iniciales, quincenas y tarjeta
+  // -------------------------------------------------------------------
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userC}', false); set role authenticated;`)
+
+  const seedFirst = await count(`select public.seed_phase2_data()`)
+  const seedSecond = await count(`select public.seed_phase2_data()`)
+  if (seedFirst !== 1 || seedSecond !== 0) {
+    throw new Error(`seed no idempotente: ${seedFirst}/${seedSecond}`)
+  }
+  ok('seed de datos iniciales idempotente')
+
+  const schedules = await count(`select count(*) from public.income_schedules`)
+  const recurring = await count(`select count(*) from public.recurring_expenses`)
+  const personalDebts = await count(`select count(*) from public.debts`)
+  const cards = await count(`select count(*) from public.credit_cards`)
+  const rates = await count(`select count(*) from public.card_interest_rates`)
+  const purchases = await count(`select count(*) from public.card_purchases`)
+  const priceHistory = await count(`select count(*) from public.recurring_expense_price_history`)
+  if (schedules !== 2) throw new Error(`ingresos planificados: ${schedules}`)
+  if (recurring !== 5) throw new Error(`recurrentes: ${recurring}`)
+  if (personalDebts !== 3) throw new Error(`deudas: ${personalDebts}`)
+  if (cards !== 1 || rates !== 1 || purchases !== 3) {
+    throw new Error(`tarjeta incompleta: ${cards}/${rates}/${purchases}`)
+  }
+  if (priceHistory !== 5) throw new Error(`historial de precios: ${priceHistory}`)
+  ok('datos iniciales de quincenas, deudas y tarjeta', '2/5/3/1/1/3')
+
+  const seededMarker = await count(
+    `select count(*) from public.profiles where id = '${userC}' and phase2_seeded_at is not null`,
+  )
+  if (seededMarker !== 1) throw new Error('no se marcó phase2_seeded_at')
+  const pendingSeed = await count(
+    `select count(*) from public.transactions where status = 'pending' and recurring_expense_id is not null`,
+  )
+  if (pendingSeed < 5) throw new Error(`obligaciones generadas: ${pendingSeed}`)
+  const endAssigned = await count(`
+    select count(*) from public.transactions
+    where pay_period = 'end'
+      and period_month = (date_trunc('month', due_date) - interval '1 month')::date
+  `)
+  if (endAssigned < 1) throw new Error('no se asignaron obligaciones al fin de mes anterior')
+  ok('generación de obligaciones con quincena', `${pendingSeed} pendientes`)
+
+  const cardId = (await db.query(`select id from public.credit_cards`)).rows[0].id
+  const cardAccount = (await db.query(`select id from public.accounts limit 1`)).rows[0].id
+  const capital = await count(
+    `select coalesce(sum(capital), 0) from public.card_purchases`,
+  )
+  if (capital !== 1_077_300) throw new Error(`capital de tarjeta: ${capital}`)
+
+  const cardPayment = (
+    await db.query(`select public.register_card_payment($1, 100000, 10000, '2026-12-13', $2, null) as id`, [
+      cardId,
+      cardAccount,
+    ])
+  ).rows[0].id
+  if (!cardPayment) throw new Error('no se registró el pago de tarjeta')
+  const cardExpenses = await count(
+    `select count(*) from public.transactions where expense_kind = 'debt' and name like 'Pago tarjeta:%'`,
+  )
+  const outstanding = await count(`
+    select coalesce(sum(capital), 0)
+      - coalesce((select sum(principal_amount) from public.card_payments), 0)
+    from public.card_purchases
+  `)
+  if (cardExpenses !== 1 || outstanding !== 987_300) {
+    throw new Error(`pago de tarjeta inconsistente: gastos ${cardExpenses}, saldo ${outstanding}`)
+  }
+  ok('pago de tarjeta con gasto real y reducción de capital', `saldo ${outstanding}`)
+
+  await expectError('abono superior al capital de tarjeta', async () => {
+    await db.query(
+      `select public.register_card_payment($1, 2000000, 0, '2026-12-14', $2, null)`,
+      [cardId, cardAccount],
+    )
+  })
+  await expectError('edición de gasto de pago de tarjeta', async () => {
+    await db.query(`update public.transactions set amount = 1 where name like 'Pago tarjeta:%'`)
+  })
+
+  await db.query(`select public.delete_card_payment($1)`, [cardPayment])
+  const outstandingAfterDelete = await count(`
+    select coalesce(sum(capital), 0)
+      - coalesce((select sum(principal_amount) from public.card_payments), 0)
+    from public.card_purchases
+  `)
+  const paymentsAfterDelete = await count(`select count(*) from public.card_payments`)
+  const cardExpensesAfterDelete = await count(
+    `select count(*) from public.transactions where name like 'Pago tarjeta:%'`,
+  )
+  if (
+    outstandingAfterDelete !== 1_077_300 ||
+    paymentsAfterDelete !== 0 ||
+    cardExpensesAfterDelete !== 0
+  ) {
+    throw new Error('el pago de tarjeta no se revirtió completo')
+  }
+  ok('eliminación atómica de pago de tarjeta')
+
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userB}', false); set role authenticated;`)
+  const bCards = await count(`select count(*) from public.credit_cards`)
+  const bSchedules = await count(`select count(*) from public.income_schedules`)
+  if (bCards !== 0 || bSchedules !== 0) {
+    throw new Error('RLS de fase 2 filtró mal')
+  }
+  ok('RLS de tarjeta y quincenas por identidad')
 } catch (error) {
   console.error('ERROR FATAL:', error.message)
   results.push({ name: 'ejecución', pass: false, detail: error.message })

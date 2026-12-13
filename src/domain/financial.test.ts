@@ -87,6 +87,11 @@ function makeTransaction(
     expenseKind: null,
     description: null,
     recurringExpenseId: null,
+    payPeriod: null,
+    periodMonth: null,
+    dueDate: null,
+    expectedAmountCents: null,
+    paidDate: null,
     createdAt: '2027-01-01T12:00:00.000Z',
     ...overrides,
   }
@@ -142,6 +147,7 @@ function makeDebt(
     installmentCount: null,
     installmentAmountCents: null,
     description: null,
+    priority: 'normal',
     createdAt: '2027-01-01T00:00:00.000Z',
     ...overrides,
   }
@@ -538,6 +544,7 @@ describe('Gastos recurrentes', () => {
     endDate: null,
     isActive: true,
     description: null,
+    payPeriod: 'mid',
     ...overrides,
   })
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Banknote,
   CalendarClock,
@@ -31,6 +32,7 @@ import {
 } from '@/hooks/use-debts'
 import { buildDebtProgress, summarizeDebts } from '@/domain/financial'
 import { dueDateLabel, formatDateShort } from '@/lib/dates'
+import { DEBT_PRIORITY_LABELS } from '@/lib/labels'
 import { formatCOP, formatPercent } from '@/lib/money'
 import { toErrorMessage } from '@/lib/utils'
 import type { Debt, DebtPayment } from '@/types/domain'
@@ -106,13 +108,21 @@ export function DebtsPage() {
   return (
     <>
       <PageHeader
-        title="Deudas"
-        description="El saldo pendiente se calcula restando los pagos al valor inicial. Cada pago se registra una sola vez como gasto pagado y reduce la deuda."
+        title="Deudas personales"
+        description="Préstamos con personas o acreedores, sin intereses inventados. La tarjeta de crédito se gestiona en su propio módulo."
         actions={
-          <Button onClick={openCreate}>
-            <Plus className="size-4" />
-            Nueva deuda
-          </Button>
+          <>
+            <Button variant="secondary" asChild>
+              <Link to="/tarjeta">
+                <CreditCard className="size-4" />
+                Tarjeta de crédito
+              </Link>
+            </Button>
+            <Button onClick={openCreate}>
+              <Plus className="size-4" />
+              Nueva deuda
+            </Button>
+          </>
         }
       />
 
@@ -193,6 +203,8 @@ export function DebtsPage() {
                         <p className="truncate text-sm font-semibold">{debt.name}</p>
                         <p className="truncate text-[11px] text-subtle">
                           {debt.creditor ? `${debt.creditor} · ` : ''}
+                          Prioridad {DEBT_PRIORITY_LABELS[debt.priority].toLowerCase()}
+                          {' · '}
                           {debt.dueDate
                             ? `${dueDateLabel(debt.dueDate)} (${formatDateShort(debt.dueDate)})`
                             : 'Sin fecha de vencimiento'}

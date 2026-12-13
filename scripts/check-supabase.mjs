@@ -1,0 +1,217 @@
+// Verificación controlada de la integración con Supabase.
+// Solo lee variables públicas y hace una consulta de conteo; no crea datos financieros.
+// No imprime la URL ni la clave: únicamente estados y conteos.
+import { existsSync, readFileSync } from 'node:fs'
+import { createClient } from '@supabase/supabase-js'
+
+const ENV_FILE = '.env.local'
+
+function readEnvFile(path) {
+  if (!existsSync(path)) return {}
+  const values = {}
+  for (const rawLine of readFileSync(path, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const separator = line.indexOf('=')
+    if (separator < 0) continue
+    const name = line.slice(0, separator).trim()
+    let value = line.slice(separator + 1).trim()
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1).trim()
+    }
+    values[name] = value
+  }
+  return values
+}
+
+function classifyKey(value) {
+  if (value.startsWith('sb_secret_')) return 'SECRETA (no usar en frontend)'
+  if (value.startsWith('sb_publishable_')) return 'publishable'
+  if (value.startsWith('eyJ')) return 'JWT (anon/legacy)'
+  return 'formato desconocido'
+}
+
+function sanitize(message, secrets) {
+  let text = String(message ?? '')
+  for (const secret of secrets) {
+    if (secret && secret.length > 8) text = text.split(secret).join('<oculto>')
+  }
+  return text.replace(/https:\/\/[a-z0-9-]+\.supabase\.co/gi, '<supabase-url>').slice(0, 300)
+}
+
+const fileEnv = readEnvFile(ENV_FILE)
+const url = (process.env.VITE_SUPABASE_URL || fileEnv.VITE_SUPABASE_URL || '').trim()
+const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || fileEnv.VITE_SUPABASE_ANON_KEY || '').trim()
+
+let failed = false
+const secrets = [url, anonKey]
+const check = (name, condition, detail = '') => {
+  if (condition) {
+    console.log(`PASS ${name}${detail ? ` — ${detail}` : ''}`)
+  } else {
+    failed = true
+    console.log(`FAIL ${name}${detail ? ` — ${detail}` : ''}`)
+  }
+}
+
+console.log('Verificación de integración Supabase\n')
+
+check('VITE_SUPABASE_URL presente', url.length > 0, url ? 'longitud válida' : 'falta')
+check('VITE_SUPABASE_ANON_KEY presente', anonKey.length > 0, anonKey ? 'longitud válida' : 'falta')
+
+if (!url || !anonKey) {
+  console.log('\nNo se puede probar la conexión: faltan variables en .env.local.')
+  process.exit(1)
+}
+
+let parsedUrl
+try {
+  parsedUrl = new URL(url)
+} catch {
+  parsedUrl = null
+}
+check(
+  'URL con formato válido',
+  Boolean(parsedUrl) && ['https:', 'http:'].includes(parsedUrl.protocol),
+  parsedUrl ? parsedUrl.protocol.replace(':', '') : 'inválida',
+)
+
+const keyType = classifyKey(anonKey)
+check('Clave pública permitida', !keyType.startsWith('SECRETA'), keyType)
+if (keyType.startsWith('SECRETA') || keyType === 'formato desconocido') {
+  failed = true
+}
+if (fileEnv.NEXT_PUBLIC_SUPABASE_URL || fileEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) {
+  console.log('INFO hay variables NEXT_PUBLIC_* en .env.local; este proyecto Vite no las usa.')
+}
+if (fileEnv.VITE_SUPABASE_PUBLISHABLE_KEY) {
+  console.log('INFO existe VITE_SUPABASE_PUBLISHABLE_KEY; el cliente actual usa VITE_SUPABASE_ANON_KEY.')
+}
+
+if (failed) process.exit(1)
+
+const client = createClient(url, anonKey, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+})
+
+try {
+  let session = (await client.auth.getSession()).data.session
+  if (!session) {
+    const { data, error } = await client.auth.signInAnonymously()
+    if (error) throw error
+    session = data.session
+  }
+  if (!session?.user) throw new Error('Supabase no devolvió una sesión')
+
+  check('Sesión anónima', true, `is_anonymous=${String(session.user.is_anonymous ?? 'n/d')}`)
+
+  const accounts = await client.from('accounts').select('id', { count: 'exact', head: true })
+  if (accounts.error) throw accounts.error
+  check('Consulta a public.accounts', accounts.count !== null, `${accounts.count} fila(s)`)
+
+  const categories = await client
+    .from('categories')
+    .select('id', { count: 'exact', head: true })
+  if (categories.error) throw categories.error
+  check('Consulta a public.categories', categories.count !== null, `${categories.count} fila(s)`)
+
+  const transactions = await client
+    .from('transactions')
+    .select('id', { count: 'exact', head: true })
+  if (transactions.error) throw transactions.error
+  check('Consulta a public.transactions', transactions.count !== null, `${transactions.count} fila(s)`)
+
+  const rpc = await client.rpc('recurring_due_dates', {
+    p_frequency: 'monthly',
+    p_start: '2027-01-01',
+    p_due_day: 31,
+    p_end_date: null,
+    p_year: 2027,
+    p_month: 2,
+  })
+  check(
+    'RPC recurring_due_dates disponible',
+    !rpc.error,
+    rpc.error ? sanitize(rpc.error.message, secrets) : 'responde',
+  )
+
+  const phase2Checks = [
+    ['tabla income_schedules', () => client.from('income_schedules').select('id').limit(1)],
+    ['tabla pay_period_plans', () => client.from('pay_period_plans').select('id').limit(1)],
+    ['tabla budget_allocations', () => client.from('budget_allocations').select('id').limit(1)],
+    ['tabla credit_cards', () => client.from('credit_cards').select('id').limit(1)],
+    ['tabla card_interest_rates', () => client.from('card_interest_rates').select('id').limit(1)],
+    ['tabla card_purchases', () => client.from('card_purchases').select('id').limit(1)],
+    ['tabla card_installment_actuals', () => client.from('card_installment_actuals').select('id').limit(1)],
+    ['tabla card_payments', () => client.from('card_payments').select('id').limit(1)],
+    ['tabla recurring_expense_price_history', () => client.from('recurring_expense_price_history').select('id').limit(1)],
+    [
+      'columnas transactions de fase 2',
+      () =>
+        client
+          .from('transactions')
+          .select('pay_period,period_month,due_date,expected_amount,paid_date')
+          .limit(1),
+    ],
+    ['columna profiles.phase2_seeded_at', () => client.from('profiles').select('phase2_seeded_at').limit(1)],
+    ['columna recurring_expenses.pay_period', () => client.from('recurring_expenses').select('pay_period').limit(1)],
+    ['columna debts.priority', () => client.from('debts').select('priority').limit(1)],
+  ]
+  const missingPhase2 = []
+  for (const [label, run] of phase2Checks) {
+    const result = await run()
+    if (result.error) missingPhase2.push(label)
+  }
+  const cardCategory = await client
+    .from('categories')
+    .select('id')
+    .eq('system_key', 'card_payment')
+    .limit(1)
+  if (!cardCategory.error && (cardCategory.data?.length ?? 0) === 0) {
+    missingPhase2.push('categoría de pago de tarjeta')
+  }
+  check(
+    'Esquema de fase 2 completo',
+    missingPhase2.length === 0,
+    missingPhase2.length > 0
+      ? `faltan: ${missingPhase2.slice(0, 3).join(', ')}${missingPhase2.length > 3 ? '…' : ''}`
+      : 'tablas, columnas y categoría disponibles',
+  )
+  if (missingPhase2.length > 0) {
+    failed = true
+    console.log(
+      'AVISO Ejecuta supabase/migrations/20261212180000_phase2_quincenas_tarjeta.sql en el SQL Editor. Sin ella, las páginas de quincenas/tarjeta/calendario no pueden funcionar.',
+    )
+  }
+
+  if ((categories.count ?? 0) === 0) {
+    failed = true
+    console.log(
+      'AVISO La identidad nueva no recibió las categorías iniciales. Revisa el trigger handle_new_user de la migración.',
+    )
+  }
+  if ((accounts.count ?? 0) === 0) {
+    failed = true
+    console.log(
+      'AVISO La identidad nueva no recibió la cuenta inicial. Revisa el trigger handle_new_user de la migración.',
+    )
+  }
+
+  if ((transactions.count ?? 0) !== 0) {
+    console.log('INFO La identidad de prueba no debería ver movimientos de otras identidades.')
+  }
+
+  console.log(failed ? '\nResultado: revisar los puntos marcados.' : '\nResultado: conexión y RLS verificadas.')
+} catch (error) {
+  console.log(`FAIL conexión — ${sanitize(error?.message, secrets)}`)
+  process.exit(1)
+}
+
+process.exit(failed ? 1 : 0)

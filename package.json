@@ -12,7 +12,8 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:sql": "node scripts/validate-sql.mjs",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "check:supabase": "node scripts/check-supabase.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

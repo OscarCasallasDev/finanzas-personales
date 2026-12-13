@@ -17,6 +17,7 @@ import { useCategories } from '@/hooks/use-categories'
 import { useCreateTransaction, useUpdateTransaction } from '@/hooks/use-transactions'
 import { todayISO } from '@/lib/dates'
 import { formatCentsForInput, parseAmountInput } from '@/lib/money'
+import { resolvePayPeriod } from '@/domain/pay-periods'
 import { toErrorMessage } from '@/lib/utils'
 import type { Account, Category, Transaction } from '@/types/domain'
 import type { TransactionInput } from '@/services/transactions.service'
@@ -26,30 +27,48 @@ import { TransactionFields } from './transaction-fields'
 type TransactionType = 'income' | 'expense'
 type ExpenseKindValue = 'fixed' | 'variable'
 
+type InitialTransactionValues = {
+  date?: string
+  amountCents?: number
+  categoryId?: string
+  accountId?: string
+}
+
 function buildDefaults(
   type: TransactionType,
   categories: readonly Category[],
   accounts: readonly Account[],
   transaction?: Transaction | null,
   defaultExpenseKind?: ExpenseKindValue,
+  initial?: InitialTransactionValues,
 ): TransactionFormValues {
   const expenseKind: ExpenseKindValue =
     transaction?.expenseKind === 'fixed' || transaction?.expenseKind === 'variable'
       ? transaction.expenseKind
       : (defaultExpenseKind ?? 'variable')
+  const date = transaction?.date ?? initial?.date ?? todayISO()
 
   return {
     name: transaction?.name ?? '',
-    amount: transaction ? formatCentsForInput(transaction.amountCents) : '',
-    date: transaction?.date ?? todayISO(),
+    amount: transaction
+      ? formatCentsForInput(transaction.amountCents)
+      : initial?.amountCents
+        ? formatCentsForInput(initial.amountCents)
+        : '',
+    date,
     categoryId:
       transaction?.categoryId ??
+      initial?.categoryId ??
       categories.find((category) => category.kind === type && category.isActive)?.id ??
       '',
     accountId:
-      transaction?.accountId ?? accounts.find((account) => account.isActive)?.id ?? '',
+      transaction?.accountId ??
+      initial?.accountId ??
+      accounts.find((account) => account.isActive)?.id ??
+      '',
     status: transaction?.status ?? 'settled',
     expenseKind,
+    payPeriod: transaction?.payPeriod ?? resolvePayPeriod(date, { kind: type }).period,
     description: transaction?.description ?? '',
   }
 }
@@ -60,12 +79,14 @@ export function TransactionFormDialog({
   type,
   transaction,
   defaultExpenseKind,
+  initialValues,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   type: TransactionType
   transaction?: Transaction | null
   defaultExpenseKind?: ExpenseKindValue
+  initialValues?: InitialTransactionValues
 }) {
   const toast = useToast()
   const { data: categories = [] } = useCategories()
@@ -81,6 +102,8 @@ export function TransactionFormDialog({
 
   const dataRef = useRef({ categories, accounts })
   dataRef.current = { categories, accounts }
+  const initialRef = useRef(initialValues)
+  initialRef.current = initialValues
   const dataReady = categories.length > 0 && accounts.length > 0
 
   useEffect(() => {
@@ -92,6 +115,7 @@ export function TransactionFormDialog({
         dataRef.current.accounts,
         transaction,
         defaultExpenseKind,
+        initialRef.current,
       ),
     )
     // Solo se reinicia al abrir o cambiar el registro editado.
@@ -111,6 +135,10 @@ export function TransactionFormDialog({
       categoryId: values.categoryId,
       expenseKind: type === 'expense' ? values.expenseKind : null,
       description: values.description ?? null,
+      payPeriod: values.payPeriod,
+      dueDate: transaction?.dueDate ?? null,
+      expectedAmountCents: transaction?.expectedAmountCents ?? null,
+      paidDate: values.status === 'settled' ? (transaction?.paidDate ?? values.date) : null,
     }
 
     try {

@@ -21,6 +21,7 @@ import { useCategories } from '@/hooks/use-categories'
 import { useCreateTransaction, useCreateTransfer } from '@/hooks/use-transactions'
 import { todayISO } from '@/lib/dates'
 import { parseAmountInput } from '@/lib/money'
+import { resolvePayPeriod } from '@/domain/pay-periods'
 import { toErrorMessage } from '@/lib/utils'
 import type { Account, Category } from '@/types/domain'
 import {
@@ -46,6 +47,7 @@ function transactionDefaults(
     accountId: accounts.find((account) => account.isActive)?.id ?? '',
     status: 'settled',
     expenseKind: 'variable',
+    payPeriod: resolvePayPeriod(todayISO(), { kind: type }).period,
     description: '',
   }
 }
@@ -133,6 +135,8 @@ export function QuickAddDialog({
         categoryId: values.categoryId,
         expenseKind: tab === 'expense' ? 'variable' : null,
         description: values.description ?? null,
+        payPeriod: values.payPeriod,
+        paidDate: values.date,
       })
       toast.success(tab === 'income' ? 'Ingreso registrado.' : 'Gasto registrado.')
       onOpenChange(false)
