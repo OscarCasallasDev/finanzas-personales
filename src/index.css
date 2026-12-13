@@ -1,0 +1,130 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans:
+    'Inter', 'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  --color-background: #070b14;
+  --color-surface: #0a1120;
+  --color-card: #0e1728;
+  --color-card-hover: #111d33;
+  --color-elevated: #142139;
+  --color-border: #1c2a44;
+  --color-border-strong: #2a3d61;
+  --color-foreground: #eef3fb;
+  --color-muted: #93a4c0;
+  --color-subtle: #6b7f9e;
+  --color-primary: #34e0a1;
+  --color-primary-strong: #16c98b;
+  --color-primary-foreground: #03140d;
+  --color-income: #34d399;
+  --color-expense: #fb7185;
+  --color-warning: #fbbf24;
+  --color-destructive: #ef4444;
+  --color-info: #60a5fa;
+
+  --color-chart-1: #34e0a1;
+  --color-chart-2: #60a5fa;
+  --color-chart-3: #fbbf24;
+  --color-chart-4: #f472b6;
+  --color-chart-5: #a78bfa;
+  --color-chart-6: #22d3ee;
+  --color-chart-7: #fb7185;
+  --color-chart-8: #a3e635;
+
+  --radius-card: 1rem;
+  --shadow-card:
+    0 1px 0 0 rgb(255 255 255 / 0.03) inset,
+    0 18px 40px -28px rgb(0 0 0 / 0.9);
+
+  --animate-fade-up: fade-up 0.35s ease-out both;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html {
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--color-background);
+    background-image:
+      radial-gradient(1100px 520px at 100% -10%, rgb(52 224 161 / 0.07), transparent 62%),
+      radial-gradient(900px 480px at -10% 0%, rgb(96 165 250 / 0.08), transparent 60%);
+    background-attachment: fixed;
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(52 224 161 / 0.25);
+  }
+
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='month']::-webkit-calendar-picker-indicator {
+    filter: invert(0.75);
+    cursor: pointer;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #24344f;
+    border-radius: 999px;
+    border: 3px solid var(--color-background);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.recharts-cartesian-axis-tick text {
+  fill: #7f92b1;
+  font-size: 12px;
+}
+
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+}
+
+.recharts-surface {
+  overflow: visible;
+}
