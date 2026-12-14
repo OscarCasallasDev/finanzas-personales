@@ -191,6 +191,41 @@ try {
     )
   }
 
+  // Las RPC se prueban con identificadores inexistentes: deben responder
+  // "no encontrado" sin escribir datos. PGRST202 significa que la función falta.
+  const fakeId = '00000000-0000-4000-8000-000000000000'
+  const cardRpc = await client.rpc('register_card_payment', {
+    p_card_id: fakeId,
+    p_amount: 100,
+    p_interest: 0,
+    p_account_id: fakeId,
+    p_note: null,
+  })
+  const cardRpcMissing = cardRpc.error?.code === 'PGRST202'
+  check(
+    'RPC register_card_payment disponible',
+    !cardRpcMissing,
+    cardRpcMissing
+      ? 'función ausente'
+      : cardRpc.error
+        ? `responde (${sanitize(cardRpc.error.message, secrets)})`
+        : 'responde',
+  )
+  if (cardRpcMissing) failed = true
+
+  const deleteRpc = await client.rpc('delete_card_payment', { p_payment_id: fakeId })
+  const deleteRpcMissing = deleteRpc.error?.code === 'PGRST202'
+  check(
+    'RPC delete_card_payment disponible',
+    !deleteRpcMissing,
+    deleteRpcMissing
+      ? 'función ausente'
+      : deleteRpc.error
+        ? `responde (${sanitize(deleteRpc.error.message, secrets)})`
+        : 'responde',
+  )
+  if (deleteRpcMissing) failed = true
+
   if ((categories.count ?? 0) === 0) {
     failed = true
     console.log(
