@@ -1,4 +1,4 @@
-# Reglas financieras canónicas (v1)
+# Reglas financieras canónicas (fase 3)
 
 Este documento define cómo se calcula cada cifra. Si una implementación difiere de estas
 reglas, la implementación es el error. Todo cálculo vive en `src/domain/financial.ts`
@@ -46,6 +46,13 @@ Un movimiento pertenece al período de su fecha original, siempre.
 - Un ingreso `pending` aparece en previsiones, no en balance ni en saldo disponible.
 - Marcar como recibido (`settled`) es lo que lo incorpora al saldo. No se crea un segundo
   registro al confirmarlo.
+- Categorías de ingreso visibles: **Salario** y **Otros ingresos**. "Otros ingresos" exige
+  origen libre (se guarda en `description`). No se pueden crear categorías de ingreso nuevas.
+- Un **préstamo recibido** es una entrada de dinero con obligación asociada:
+  `register_loan_income` crea el ingreso (`is_loan_income = true`, categoría interna
+  `loan_income`) y una deuda por el mismo valor. Solo se crea si el usuario marca que debe
+  devolverlo. El dinero suma al saldo de la cuenta, pero **no** cuenta como ingreso ganado en
+  resúmenes, estadísticas ni distribución por categorías.
 
 ## 5. Gastos fijos y recurrentes
 
@@ -128,13 +135,17 @@ Un movimiento pertenece al período de su fecha original, siempre.
 - **Ingreso esperado** = suma de `income_schedules` activos cuyo día de pago cae en la
   quincena (o ingresos pendientes si no hay planificación). No es dinero recibido.
 - **Dinero disponible de la quincena** =
-  ingresos recibidos − gastos pagados − obligaciones pendientes − reserva de tarjeta −
-  deudas personales con vencimiento en la ventana − aportes de ahorro.
+  ingresos recibidos − gastos pagados − obligaciones pendientes − reservas asignadas a la
+  quincena − reserva de tarjeta − deudas personales con vencimiento en la ventana − aportes
+  de ahorro. Los ingresos recibidos incluyen préstamos para el efectivo disponible, pero los
+  préstamos no cuentan como ingreso ganado en estadísticas.
   Las obligaciones pendientes son reservas virtuales: no modifican el saldo bancario hasta
   pagarse. Una transferencia interna no es ingreso/gasto. Los aportes de ahorro se descuentan
   una sola vez (sean reservados o transferidos).
-- **Comprometido** = obligaciones pendientes + reserva de tarjeta + deudas con vencimiento.
-  **Reservado** = comprometido + ahorro del período.
+- **Comprometido** = obligaciones pendientes + reservas asignadas + reserva de tarjeta +
+  deudas con vencimiento. **Reservado** = comprometido + ahorro del período.
+- Si existe una reserva explícita de tarjeta o de deuda, la reserva automática de ese tipo se
+  omite para no contar dos veces el mismo compromiso.
 - Los presupuestos mensuales se reparten con `budget_allocations` (quincena 15 / fin de mes).
   Una asignación no puede superar lo que queda del presupuesto mensual en la UI; el gasto se
   imputa a la quincena del movimiento.
@@ -194,6 +205,32 @@ Un movimiento pertenece al período de su fecha original, siempre.
 - Centavos enteros en TypeScript; `numeric(14,2)` en PostgreSQL; redondeo al peso en cuotas de
   tarjeta (`roundToPeso`). No se suman intereses proyectados a movimientos reales.
 - Las pruebas unitarias cubren quincenas, meses de 28/29/30/31 días, disponibilidad, reservas,
-  presupuestos, amortización francesa, fechas de corte/pago, abonos y escenarios.
-- La suite SQL valida RLS, RPC, triggers, seed idempotente, tarjeta y generación recurrente.
+  presupuestos, amortización francesa, fechas de corte/pago, abonos, escenarios, préstamos y
+  disponibilidad global.
+- La suite SQL valida RLS, RPC, triggers, seed idempotente, tarjeta, generación recurrente,
+  préstamos, reservas entre quincenas y borrado seguro de categorías.
+
+## 16. Fase 3: disponibilidad global, reservas y categorías
+
+- **Disponible global** (Inicio) = saldo real de todas las cuentas activas − reservas
+  vigentes. Las reservas vigentes son:
+  1. gastos con estado `pending` (no pagados; los pagados ya están en el saldo real),
+  2. objetivos de reserva activos por su monto completo,
+  3. próxima cuota estimada de tarjetas sin objetivo de reserva activo,
+  4. aportes de ahorro acumulados (transferidos o reservados).
+  No se restan dos veces gastos ya pagados ni la reserva parcial de un objetivo: el objetivo
+  completo es el compromiso; "Falta reservar" es solo seguimiento.
+- **Reservas para pagos futuros** (`reserve_targets` + `reserve_allocations`): una obligación
+  futura se financia desde una o varias quincenas. Cada asignación es única por objetivo,
+  mes ancla y quincena; la suma de asignaciones no puede superar el objetivo. Las reservas son
+  asignaciones presupuestales: no crean movimientos, no mueven saldos y no son pagos. Si cambia
+  el monto del objetivo, el faltante se recalcula sin duplicar asignaciones; no se puede
+  reducir el objetivo por debajo de lo ya reservado. Un objetivo de tarjeta activo reemplaza la
+  reserva automática de esa tarjeta.
+- **Categorías**: las de ingreso son fijas (Salario, Otros ingresos y la interna de préstamos).
+  Las de gasto se pueden crear, editar, archivar y eliminar. Archivar conserva el historial y
+  oculta la categoría en formularios nuevos. Eliminar una categoría usada exige reasignar sus
+  movimientos, gastos fijos y presupuestos (fusionando asignaciones) a otra categoría del mismo
+  tipo; nunca elimina movimientos. Las categorías del sistema (`debt_payment`, `card_payment`,
+  `salary`, `other_income`, `loan_income`) están protegidas.
 

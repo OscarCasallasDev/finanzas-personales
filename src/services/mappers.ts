@@ -16,6 +16,8 @@ import type {
   PayPeriodPlanRow,
   RecurringExpensePriceHistoryRow,
   RecurringExpenseRow,
+  ReserveAllocationRow,
+  ReserveTargetRow,
   SavingsContributionRow,
   SavingsGoalRow,
   TransactionRow,
@@ -37,6 +39,8 @@ import type {
   PayPeriodPlan,
   RecurringExpense,
   RecurringExpensePriceChange,
+  ReserveAllocation,
+  ReserveTarget,
   SavingsContribution,
   SavingsGoal,
   Transaction,
@@ -87,6 +91,7 @@ export function toTransaction(row: TransactionRow): Transaction {
     expectedAmountCents:
       row.expected_amount === null ? null : centsFromNumeric(row.expected_amount),
     paidDate: row.paid_date,
+    isLoanIncome: Boolean(row.is_loan_income),
     createdAt: row.created_at,
   }
 }
@@ -295,6 +300,29 @@ export function toRecurringExpensePriceChange(
       row.previous_amount === null ? null : centsFromNumeric(row.previous_amount),
     newAmountCents: centsFromNumeric(row.new_amount),
     changedAt: row.changed_at,
+  }
+}
+
+export function toReserveTarget(row: ReserveTargetRow): ReserveTarget {
+  return {
+    id: row.id,
+    name: row.name,
+    targetAmountCents: centsFromNumeric(row.target_amount),
+    dueDate: row.due_date,
+    kind: row.kind,
+    linkedId: row.linked_id,
+    notes: row.notes,
+    isActive: row.is_active,
+  }
+}
+
+export function toReserveAllocation(row: ReserveAllocationRow): ReserveAllocation {
+  return {
+    id: row.id,
+    targetId: row.target_id,
+    periodMonth: row.period_month,
+    period: row.period,
+    amountCents: centsFromNumeric(row.amount),
   }
 }
 

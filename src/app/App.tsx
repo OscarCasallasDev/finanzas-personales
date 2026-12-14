@@ -5,15 +5,18 @@ import { supabaseConfig } from '@/lib/env'
 import { toErrorMessage } from '@/lib/utils'
 import { AppShell } from '@/components/layout/app-shell'
 import { AccountsPage } from '@/modules/accounts/pages/accounts-page'
+import { TransfersPage } from '@/modules/accounts/pages/transfers-page'
 import { BudgetsPage } from '@/modules/budgets/pages/budgets-page'
 import { FinancialCalendarPage } from '@/modules/calendar/pages/financial-calendar-page'
 import { CreditCardPage } from '@/modules/credit-card/pages/credit-card-page'
 import { DashboardPage } from '@/modules/dashboard/pages/dashboard-page'
 import { DebtsPage } from '@/modules/debts/pages/debts-page'
 import { ExpensesPage } from '@/modules/expenses/pages/expenses-page'
+import { FixedExpensesPage } from '@/modules/expenses/pages/fixed-expenses-page'
 import { IncomesPage } from '@/modules/incomes/pages/incomes-page'
 import { QuincenasPage } from '@/modules/quincenas/pages/quincenas-page'
 import { ReportsPage } from '@/modules/reports/pages/reports-page'
+import { ReservationsPage } from '@/modules/reservas/pages/reservations-page'
 import { SavingsPage } from '@/modules/savings/pages/savings-page'
 import { SettingsPage } from '@/modules/settings/pages/settings-page'
 import { NotFoundPage } from './not-found'
@@ -43,9 +46,12 @@ function AuthenticatedApp() {
           <Route path="calendario" element={<FinancialCalendarPage />} />
           <Route path="ingresos" element={<IncomesPage />} />
           <Route path="gastos" element={<ExpensesPage />} />
+          <Route path="gastos-fijos" element={<FixedExpensesPage />} />
+          <Route path="transferencias" element={<TransfersPage />} />
           <Route path="cuentas" element={<AccountsPage />} />
           <Route path="presupuestos" element={<BudgetsPage />} />
           <Route path="ahorros" element={<SavingsPage />} />
+          <Route path="reservas" element={<ReservationsPage />} />
           <Route path="tarjeta" element={<CreditCardPage />} />
           <Route path="deudas" element={<DebtsPage />} />
           <Route path="reportes" element={<ReportsPage />} />

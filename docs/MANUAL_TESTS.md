@@ -199,3 +199,63 @@ where n.nspname = 'public'
 - [ ] Las cuentas y transferencias siguen funcionando; una transferencia no cambia el
       patrimonio ni se cuenta como gasto.
 
+## 15. Fase 3: experiencia, préstamos, reservas y categorías
+
+Aplica primero `supabase/migrations/20261214120000_phase3_experiencia_reservas.sql`.
+`npm run check:supabase` debe mostrar “Esquema de fase 3 completo”, las RPC de préstamo y
+borrado seguro disponibles, y las categorías de ingreso `salary`, `other_income`, `loan_income`.
+Sin la migración, la app sigue operativa pero reservas, préstamos y borrado seguro quedan
+desactivados; no se considera verificada la fase 3 hasta aplicarla.
+
+- [ ] **Navegación**: en escritorio se ven los seis apartados (Inicio, Movimientos,
+  Planificación, Deudas, Estadísticas, Configuración). En móvil, la barra inferior no tapa
+  botones y “Más” muestra los grupos con enlaces que funcionan.
+- [ ] **Inicio**: muestra “Disponible para gastar”, “Saldo en cuentas” y “Reservado”. Verifica
+  que `Disponible = saldo real − reservas` y que un gasto ya pagado no se resta dos veces.
+  El resumen del mes muestra ingresos, gastos, ahorro y deudas; próximos pagos incluye gastos
+  fijos y la cuota de tarjeta; “Mi quincena” enlaza al detalle; solo hay tres acciones
+  rápidas (gasto, ingreso, transferencia).
+- [ ] **Registrar gasto**: abre el formulario, la fecha es hoy, guarda con valor, descripción,
+  categoría y cuenta. No pide campos innecesarios. Si se fuerza un error, el diálogo no se
+  cierra y muestra el mensaje.
+- [ ] **Registrar ingreso (Salario)**: solo aparecen Salario y Otros ingresos; al escribir
+  valor/fecha/nombre/cuenta se guarda, actualiza el saldo de la cuenta y la quincena.
+- [ ] **Otros ingresos**: exige “¿De dónde viene este dinero?”; guarda el origen en el
+  movimiento y no crea deuda si “Debo devolverlo” está desactivado.
+- [ ] **Préstamo recibido**: activa “Debo devolverlo”, guarda y verifica que se crea un
+  movimiento con categoría Préstamo recibido + una deuda por el mismo valor; el saldo de la
+  cuenta sube, la deuda aparece en Deudas y el préstamo no suma en Ingresos ganados,
+  Estadísticas ni distribución por categoría de ingresos.
+- [ ] **Transferencia**: origen, destino, valor, fecha y descripción opcional; guarda y
+  actualiza ambos saldos sin aparecer en ingresos/gastos.
+- [ ] **Categorías (gastos)**: crea una categoría, edítale nombre/color/clasificación,
+  archívala (no aparece en formularios nuevos pero conserva histórico) y reactívala. Crea una
+  sin uso y elimínala definitivamente. Crea una con movimientos/presupuesto/recurrente y
+  elimínala: ofrece reasignar a otra, archivar o cancelar; al reasignar se conservan los
+  movimientos y la categoría desaparece. Intenta eliminar una categoría del sistema: se
+  rechaza. Los ingresos solo muestran Salario y Otros ingresos, sin “Freelance”.
+- [ ] **Reservas entre quincenas**: crea una reserva de $200.000 para el pago de tarjeta de
+  enero; asigna $100.000 desde la quincena del 15 de diciembre y $100.000 desde la del 30.
+  Debe mostrar Objetivo $200.000, Reservado $200.000, Falta $0. Intenta asignar más: se
+  rechaza o limita. Cambia una asignación a 0 y reasígnala: no quedan filas duplicadas.
+  Disminuye el objetivo por debajo de lo reservado: se rechaza. Aumenta el objetivo: el
+  faltante se recalcula sin duplicar asignaciones. Comprueba que no se crean movimientos ni
+  cambian saldos bancarios. La reserva aparece en Mi quincena y “Disponible” baja el objetivo
+  completo.
+- [ ] **Tarjeta**: la pestaña Resumen muestra saldo pendiente, fecha límite, cuota estimada y
+  reserva del próximo pago. “Configurar tarjeta” permite editar banco, nombre, corte, pago,
+  tasa mensual/EA, vigencia y confirmación; guardar actualiza la tasa vigente. Compras, Cuotas,
+  Simulador y Tasas y pagos están en pestañas secundarias. El botón “Crear reserva para este
+  pago” no duplica si ya existe.
+- [ ] **Gastos fijos**: aparecen en Planificación → Gastos fijos; conserva ChatGPT, Movistar,
+  OpenCode, Spotify y Google One sin duplicarlos; se pueden editar fechas/valores y pagar.
+- [ ] **Estadísticas**: filtros por mes/año y categoría; los importes se ven en COP y los
+  préstamos no aparecen como ingresos ganados.
+- [ ] **Configuración**: accesos a Cuentas, Gastos fijos y Reservas; moneda COP; respaldos e
+  identidad siguen funcionando.
+- [ ] **Responsive**: prueba Inicio, Registrar movimiento, Reservas, Tarjeta y Configuración
+  en ancho móvil (360–430 px). El formulario se desplaza, los botones quedan accesibles y los
+  desplegables no tapan el botón de guardar.
+- [ ] **Persistencia**: recarga tras cada operación; los datos siguen en Supabase y no hay
+  duplicados en reservas, obligaciones ni movimientos.
+

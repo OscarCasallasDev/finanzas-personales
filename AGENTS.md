@@ -4,9 +4,11 @@
 
 Aplicación web personal de finanzas en pesos colombianos (COP). Registra ingresos,
 gastos fijos y variables, cuentas con transferencias, presupuestos mensuales y por quincena,
-metas de ahorro, deudas personales, tarjeta de crédito, calendario y reportes. Usa
-autenticación anónima de Supabase (sin pantalla de login) y RLS por identidad anónima.
-Uso previsto: una persona, desde 2027 en adelante.
+reservas para pagos futuros entre quincenas, metas de ahorro, deudas personales, tarjeta de
+crédito, calendario, estadísticas y configuración. Usa autenticación anónima de Supabase (sin
+pantalla de login) y RLS por identidad anónima. Uso previsto: una persona, desde 2027 en
+adelante. La fase 3 simplificó la experiencia en seis apartados: Inicio, Movimientos,
+Planificación, Deudas, Estadísticas y Configuración.
 
 ## 2. Stack
 
@@ -45,13 +47,20 @@ Reglas:
 
 - Un componente visual no contiene consultas, SQL ni cálculos financieros complejos.
 - Toda lectura/escritura pasa por `services` y se consume vía hooks. No duplicar consultas.
-- Los cálculos de saldos, totales y presupuestos viven en `src/domain/financial.ts` y
-  deben tener prueba unitaria cuando cambien.
+- Los cálculos de saldos, totales y presupuestos viven en `src/domain/financial.ts`; las
+  quincenas en `src/domain/pay-periods.ts`, la tarjeta en `src/domain/credit-card.ts` y la
+  disponibilidad global/reservas en `src/domain/reserves.ts`. Deben tener prueba unitaria
+  cuando cambien.
 - Operaciones que tocan varias filas (transferencia, pago de deuda, aporte de ahorro,
   generación recurrente) se ejecutan mediante RPC SQL atómico, nunca con dos llamadas
   desde el cliente.
 - Tipos: nada de `any`. Preferir `unknown` + validación/narrowing.
 - Importaciones absolutas con alias `@/`.
+- Navegación: seis apartados en `src/app/navigation.ts`; no crear módulos duplicados. Las
+  acciones de creación de movimientos usan el formulario simplificado `QuickAddDialog`; los
+  formularios detallados quedan para edición o flujos especializados.
+- Categorías de ingreso: helpers en `src/lib/categories.ts`; no mostrar ni crear categorías de
+  ingreso distintas a Salario/Otros en la UI.
 
 ## 5. Dinero, fechas y períodos
 
@@ -69,6 +78,23 @@ Reglas:
   estimados no son movimientos. Amortización francesa y redondeo al peso en
   `src/domain/credit-card.ts`.
 - Reglas financieras canónicas: `docs/FINANCIAL_RULES.md`. Leerlas antes de tocar cálculos.
+- Ingresos: solo categorías visibles **Salario** y **Otros ingresos**; origen libre obligatorio
+  para Otros. Un préstamo recibido se registra con `register_loan_income`: crea el ingreso
+  marcado `is_loan_income` y una deuda asociada; **no** cuenta como ingreso ganado en
+  estadísticas, distribución por categoría ni resumen de ingresos, pero sí en el saldo de la
+  cuenta y en el efectivo recibido de la quincena.
+- **Disponible global** = saldo real de cuentas − reservas vigentes (gastos pendientes +
+  objetivos de reserva activos completos + próxima cuota de tarjeta sin objetivo + ahorro
+  aportado). No restar otra vez gastos pagados. `domain/reserves.ts` es la fuente de verdad.
+- **Reservas para pagos futuros**: `reserve_targets` y `reserve_allocations`; asignaciones
+  únicas por objetivo + quincena + mes ancla, suma ≤ objetivo (trigger). Son asignaciones
+  presupuestales: no son movimientos ni pagos. Si existe objetivo de tarjeta/deuda, no sumar
+  además la reserva automática de ese tipo.
+- Categorías de gasto: crear, editar, archivar y eliminar con `delete_category_safely`; una
+  categoría usada se reasigna a otra del mismo tipo (movimientos, recurrentes y presupuestos,
+  fusionando asignaciones). Nunca eliminar movimientos. Categorías del sistema protegidas.
+- Funciones de fase 3 (reservas, préstamos, borrado seguro) están detrás de
+  `usePhase3Ready`; la app sigue funcionando antes de aplicar la migración incremental.
 
 ## 6. Seguridad
 
@@ -100,11 +126,12 @@ Reglas:
   ingresos recibidos vs esperados, gastos pagados vs pendientes, saldos, transferencias
   (no alteran patrimonio), filtros mensuales/anuales, presupuestos y alertas 80/100/excedido,
   recurrencias idempotentes, deudas y aportes de ahorro sin doble conteo, precisión monetaria.
-- `npm run test:sql` ejecuta las dos migraciones reales sobre PostgreSQL embebido (PGlite)
+- `npm run test:sql` ejecuta las tres migraciones reales sobre PostgreSQL embebido (PGlite)
   con stubs de `auth.uid()`/roles y valida RLS, RPC atómicas, triggers, seed idempotente,
-  quincenas y tarjeta (39 comprobaciones). Es una aproximación local: no sustituye la
-  verificación en Supabase.
-- `npm test` incluye 61 pruebas unitarias (dominio, quincenas, tarjeta y dinero).
+  quincenas, tarjeta, préstamos, reservas y borrado seguro de categorías (50 comprobaciones).
+  Es una aproximación local: no sustituye la verificación en Supabase.
+- `npm test` incluye 69 pruebas unitarias (dominio, quincenas, tarjeta, reservas, préstamos y
+  dinero).
 - Las RPC y RLS también se validan contra Supabase real con el checklist de
   `docs/MANUAL_TESTS.md` (no hay credenciales en el repo; no simular resultados).
 - No agregar dependencias de testing sin necesidad.

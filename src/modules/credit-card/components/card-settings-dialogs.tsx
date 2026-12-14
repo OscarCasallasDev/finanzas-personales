@@ -16,6 +16,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { useToast } from '@/components/ui/toast'
 import {
+  useCardRates,
   useCreateCardRate,
   useCreateCreditCard,
   useUpdateCardRate,
@@ -24,9 +25,22 @@ import {
 import { todayISO } from '@/lib/dates'
 import { cn, toErrorMessage } from '@/lib/utils'
 import type { CardInterestRate, CreditCard } from '@/types/domain'
-import { cardFormSchema, rateFormSchema, type CardFormValues, type RateFormValues } from '../schemas'
+import {
+  cardConfigFormSchema,
+  rateFormSchema,
+  type CardConfigFormValues,
+  type RateFormValues,
+} from '../schemas'
 
-function buildCardDefaults(card?: CreditCard | null): CardFormValues {
+function rateText(value: number | null | undefined): string {
+  if (value === null || value === undefined) return ''
+  return String(value).replace('.', ',')
+}
+
+function buildCardDefaults(
+  card?: CreditCard | null,
+  latestRate?: CardInterestRate | null,
+): CardConfigFormValues {
   return {
     name: card?.name ?? '',
     issuer: card?.issuer ?? 'BBVA',
@@ -36,6 +50,11 @@ function buildCardDefaults(card?: CreditCard | null): CardFormValues {
     paymentDueDay: card?.paymentDueDay ? String(card.paymentDueDay) : '',
     statementConfirmed: card?.statementConfirmed ?? false,
     paymentDueConfirmed: card?.paymentDueConfirmed ?? false,
+    monthlyRate: rateText(latestRate?.monthlyRate),
+    annualEffectiveRate: rateText(latestRate?.annualEffectiveRate),
+    rateEffectiveFrom: latestRate?.effectiveFrom ?? todayISO(),
+    rateSource: latestRate?.source ?? '',
+    rateConfirmed: latestRate?.isConfirmed ?? false,
   }
 }
 
@@ -51,16 +70,28 @@ export function CreditCardDialog({
   const toast = useToast()
   const createMutation = useCreateCreditCard()
   const updateMutation = useUpdateCreditCard()
-  const isPending = createMutation.isPending || updateMutation.isPending
-  const form = useForm<CardFormValues>({
-    resolver: zodResolver(cardFormSchema),
-    defaultValues: buildCardDefaults(card),
+  const createRateMutation = useCreateCardRate()
+  const updateRateMutation = useUpdateCardRate()
+  const ratesQuery = useCardRates()
+  const isPending =
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    createRateMutation.isPending ||
+    updateRateMutation.isPending
+  const latestRate = card
+    ? (ratesQuery.data ?? [])
+        .filter((rate) => rate.cardId === card.id)
+        .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0] ?? null
+    : null
+  const form = useForm<CardConfigFormValues>({
+    resolver: zodResolver(cardConfigFormSchema),
+    defaultValues: buildCardDefaults(card, latestRate),
   })
 
   useEffect(() => {
     if (!open) return
-    form.reset(buildCardDefaults(card))
-  }, [open, card, form])
+    form.reset(buildCardDefaults(card, latestRate))
+  }, [open, card?.id, latestRate?.id, latestRate?.effectiveFrom])
 
   const onSubmit = form.handleSubmit(async (values) => {
     const payload = {
@@ -73,14 +104,37 @@ export function CreditCardDialog({
       statementConfirmed: values.statementConfirmed,
       paymentDueConfirmed: values.paymentDueConfirmed,
     }
+    const monthlyText = values.monthlyRate?.trim() ?? ''
+    if (latestRate && !monthlyText) {
+      form.setError('monthlyRate', { message: 'Ingresa la tasa mensual vigente' })
+      return
+    }
     try {
-      if (card) {
-        await updateMutation.mutateAsync({ id: card.id, input: payload })
-        toast.success('Tarjeta actualizada.')
-      } else {
-        await createMutation.mutateAsync(payload)
-        toast.success('Tarjeta creada.')
+      const savedCard = card
+        ? await updateMutation.mutateAsync({ id: card.id, input: payload })
+        : await createMutation.mutateAsync(payload)
+
+      if (monthlyText) {
+        const monthlyRate = Number(monthlyText.replace(',', '.'))
+        const annualText = values.annualEffectiveRate?.trim() ?? ''
+        const annualEffectiveRate = annualText
+          ? Number(annualText.replace(',', '.'))
+          : null
+        const ratePayload = {
+          cardId: savedCard.id,
+          monthlyRate,
+          annualEffectiveRate,
+          effectiveFrom: values.rateEffectiveFrom?.trim() || todayISO(),
+          source: values.rateSource?.trim() || null,
+          isConfirmed: values.rateConfirmed,
+        }
+        if (latestRate) {
+          await updateRateMutation.mutateAsync({ id: latestRate.id, input: ratePayload })
+        } else {
+          await createRateMutation.mutateAsync(ratePayload)
+        }
       }
+      toast.success(card ? 'Tarjeta actualizada.' : 'Tarjeta creada.')
       onOpenChange(false)
     } catch (error) {
       toast.error(toErrorMessage(error))
@@ -89,12 +143,11 @@ export function CreditCardDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{card ? 'Configurar tarjeta' : 'Nueva tarjeta'}</DialogTitle>
           <DialogDescription>
-            Fechas de corte y pago. Si no las conoces, déjalas sin confirmar y actualízalas con el
-            extracto real.
+            Datos de la tarjeta, fechas y tasa. Confirma con tu extracto real.
           </DialogDescription>
         </DialogHeader>
 
@@ -224,6 +277,108 @@ export function CreditCardDialog({
                   <span className="block font-medium">Fecha límite de pago</span>
                   <span className={field.value ? 'text-primary' : 'text-warning'}>
                     {field.value ? 'Confirmada' : 'Pendiente de confirmar'}
+                  </span>
+                </button>
+              )}
+            />
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-border bg-surface/40 p-3">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                Tasa de interés
+              </p>
+              <p className="text-[11px] text-subtle">
+                Opcional si aún no la conoces. Se usa para estimar cuotas.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField
+                label="Tasa mensual (%)"
+                htmlFor="card-monthly-rate"
+                error={form.formState.errors.monthlyRate?.message}
+              >
+                <Controller
+                  control={form.control}
+                  name="monthlyRate"
+                  render={({ field }) => (
+                    <Input
+                      id="card-monthly-rate"
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      inputMode="decimal"
+                      placeholder="2,10"
+                    />
+                  )}
+                />
+              </FormField>
+              <FormField
+                label="Tasa EA (%)"
+                htmlFor="card-annual-rate"
+                error={form.formState.errors.annualEffectiveRate?.message}
+              >
+                <Controller
+                  control={form.control}
+                  name="annualEffectiveRate"
+                  render={({ field }) => (
+                    <Input
+                      id="card-annual-rate"
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      inputMode="decimal"
+                      placeholder="28,31"
+                    />
+                  )}
+                />
+              </FormField>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Vigente desde" htmlFor="card-rate-from">
+                <Controller
+                  control={form.control}
+                  name="rateEffectiveFrom"
+                  render={({ field }) => (
+                    <DateField
+                      id="card-rate-from"
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                    />
+                  )}
+                />
+              </FormField>
+              <FormField label="Fuente" htmlFor="card-rate-source">
+                <Controller
+                  control={form.control}
+                  name="rateSource"
+                  render={({ field }) => (
+                    <Input
+                      id="card-rate-source"
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      placeholder="Extracto BBVA"
+                    />
+                  )}
+                />
+              </FormField>
+            </div>
+            <Controller
+              control={form.control}
+              name="rateConfirmed"
+              render={({ field }) => (
+                <button
+                  type="button"
+                  onClick={() => field.onChange(!field.value)}
+                  aria-pressed={field.value}
+                  className={cn(
+                    'w-full rounded-xl border px-3 py-2 text-left text-xs',
+                    field.value
+                      ? 'border-primary/30 bg-primary/[0.06]'
+                      : 'border-warning/30 bg-warning/[0.05]',
+                  )}
+                >
+                  <span className="block font-medium">Tasa confirmada</span>
+                  <span className={field.value ? 'text-primary' : 'text-warning'}>
+                    {field.value ? 'Confirmada con el banco' : 'Estimada / pendiente de confirmar'}
                   </span>
                 </button>
               )}

@@ -236,7 +236,7 @@ export function ReportsPage() {
   if (loading) {
     return (
       <>
-        <PageHeader title="Reportes" description="Analiza tus finanzas por período y categoría." />
+        <PageHeader title="Estadísticas" description="Analiza tus gastos, ingresos y ahorro." />
         <LoadingBlock />
       </>
     )
@@ -245,7 +245,7 @@ export function ReportsPage() {
   if (error) {
     return (
       <>
-        <PageHeader title="Reportes" description="Analiza tus finanzas por período y categoría." />
+        <PageHeader title="Estadísticas" description="Analiza tus gastos, ingresos y ahorro." />
         <ErrorState
           message={toErrorMessage(error)}
           onRetry={() => {
@@ -270,8 +270,8 @@ export function ReportsPage() {
   return (
     <>
       <PageHeader
-        title="Reportes"
-        description="Consulta información real por mes o año, compara meses y exporta tus datos."
+        title="Estadísticas"
+        description="Analiza tus gastos, ingresos y ahorro."
         actions={
           <>
             <PeriodSelector />

@@ -49,6 +49,7 @@ function makeTransaction(
     dueDate: null,
     expectedAmountCents: null,
     paidDate: null,
+    isLoanIncome: false,
     createdAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
   }

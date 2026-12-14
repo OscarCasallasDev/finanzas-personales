@@ -1,5 +1,6 @@
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   BarChart3,
   CalendarDays,
@@ -9,7 +10,9 @@ import {
   HandCoins,
   LayoutDashboard,
   PiggyBank,
+  Repeat,
   Settings,
+  Target,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
@@ -26,49 +29,54 @@ export type NavSection = {
   items: NavItem[]
 }
 
+/** Seis apartados principales. Los subitems reutilizan las páginas existentes. */
 export const NAV_SECTIONS: NavSection[] = [
   {
-    title: 'General',
+    title: 'Inicio',
+    items: [{ to: '/', label: 'Resumen', icon: LayoutDashboard, end: true }],
+  },
+  {
+    title: 'Movimientos',
     items: [
-      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/quincenas', label: 'Mis quincenas', icon: CalendarRange },
+      { to: '/ingresos', label: 'Ingresos', icon: ArrowDownLeft },
+      { to: '/gastos', label: 'Gastos', icon: ArrowUpRight },
+      { to: '/transferencias', label: 'Transferencias', icon: ArrowLeftRight },
+    ],
+  },
+  {
+    title: 'Planificación',
+    items: [
+      { to: '/quincenas', label: 'Mi quincena', icon: CalendarRange },
+      { to: '/gastos-fijos', label: 'Gastos fijos', icon: Repeat },
+      { to: '/reservas', label: 'Reservas', icon: Target },
+      { to: '/ahorros', label: 'Ahorro', icon: PiggyBank },
+      { to: '/presupuestos', label: 'Presupuestos', icon: ChartPie },
       { to: '/calendario', label: 'Calendario', icon: CalendarDays },
     ],
   },
   {
-    title: 'Finanzas',
+    title: 'Deudas',
     items: [
-      { to: '/ingresos', label: 'Ingresos', icon: ArrowDownLeft },
-      { to: '/gastos', label: 'Gastos', icon: ArrowUpRight },
-      { to: '/cuentas', label: 'Cuentas', icon: Wallet },
-      { to: '/presupuestos', label: 'Presupuestos', icon: ChartPie },
-      { to: '/ahorros', label: 'Ahorros y metas', icon: PiggyBank },
       { to: '/tarjeta', label: 'Tarjeta de crédito', icon: CreditCard },
       { to: '/deudas', label: 'Deudas personales', icon: HandCoins },
     ],
   },
   {
-    title: 'Análisis',
+    title: 'Estadísticas',
+    items: [{ to: '/reportes', label: 'Estadísticas', icon: BarChart3 }],
+  },
+  {
+    title: 'Configuración',
     items: [
-      { to: '/reportes', label: 'Reportes', icon: BarChart3 },
-      { to: '/configuracion', label: 'Configuración', icon: Settings },
+      { to: '/cuentas', label: 'Cuentas', icon: Wallet },
+      { to: '/configuracion', label: 'Categorías y preferencias', icon: Settings },
     ],
   },
 ]
 
 export const ALL_NAV_ITEMS = NAV_SECTIONS.flatMap((section) => section.items)
 
-export const MOBILE_EXTRA_ITEMS = ALL_NAV_ITEMS.filter((item) =>
-  [
-    '/quincenas',
-    '/calendario',
-    '/ingresos',
-    '/cuentas',
-    '/presupuestos',
-    '/ahorros',
-    '/tarjeta',
-    '/deudas',
-    '/reportes',
-    '/configuracion',
-  ].includes(item.to),
+/** Grupos que se muestran en el botón "Más" del móvil. */
+export const MOBILE_NAV_SECTIONS = NAV_SECTIONS.filter(
+  (section) => section.title !== 'Inicio',
 )

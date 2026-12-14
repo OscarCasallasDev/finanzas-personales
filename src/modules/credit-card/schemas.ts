@@ -40,6 +40,27 @@ export const cardFormSchema = z.object({
 
 export type CardFormValues = z.infer<typeof cardFormSchema>
 
+const percentText = (label: string, max: number) =>
+  z
+    .string()
+    .optional()
+    .refine((value) => {
+      if (!value?.trim()) return true
+      const n = Number(value.replace(',', '.'))
+      return Number.isFinite(n) && n >= 0 && n <= max
+    }, label)
+
+/** Configuración completa: datos de la tarjeta + tasa vigente. */
+export const cardConfigFormSchema = cardFormSchema.extend({
+  monthlyRate: percentText('Tasa entre 0 y 100%', 100),
+  annualEffectiveRate: percentText('Tasa entre 0 y 1000%', 1000),
+  rateEffectiveFrom: z.string().optional(),
+  rateSource: z.string().trim().max(300).optional(),
+  rateConfirmed: z.boolean(),
+})
+
+export type CardConfigFormValues = z.infer<typeof cardConfigFormSchema>
+
 export const rateFormSchema = z.object({
   monthlyRate: z
     .string()

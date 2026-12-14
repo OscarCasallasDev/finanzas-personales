@@ -6,8 +6,11 @@ pantalla de login y los datos se protegen con RLS por identidad.
 
 ## Estado de esta entrega
 
-- Aplicación completa en código para los módulos originales y la fase 2: quincenas,
-  presupuestos por período, calendario, tarjeta de crédito, deudas personales y simulador.
+- Aplicación completa en código para los módulos originales, la fase 2 y la fase 3:
+  quincenas, presupuestos por período, calendario, tarjeta de crédito, deudas personales,
+  simulador, reservas para pagos futuros, préstamos recibidos y gestión segura de categorías.
+- Experiencia simplificada en seis apartados: **Inicio, Movimientos, Planificación, Deudas,
+  Estadísticas y Configuración**, con navegación inferior en móvil.
 - Persistencia real mediante Supabase (sin datos de ejemplo ni simulaciones).
 - Los datos financieros iniciales se cargan con una acción manual e idempotente desde la app.
 - La interfaz muestra una guía de configuración mientras no existan credenciales.
@@ -26,10 +29,12 @@ Supabase (PostgreSQL + Auth anónima) · Vitest · PWA (vite-plugin-pwa).
 - Node.js 20 o superior (probado con Node 24) y npm.
 - Un proyecto gratuito de Supabase.
 
-> **Importante (fase 2):** el código actual requiere la migración incremental
-> `supabase/migrations/20261212180000_phase2_quincenas_tarjeta.sql`. Si aún no está aplicada,
-> `npm run check:supabase` falla en “Esquema de fase 2 completo” y las rutas Mis quincenas,
-> Tarjeta y Calendario no deben desplegarse todavía. Aplícala antes de hacer push a `main`.
+> **Importante (fase 3):** las reservas entre quincenas, los préstamos recibidos y la
+> eliminación segura de categorías requieren la migración incremental
+> `supabase/migrations/20261214120000_phase3_experiencia_reservas.sql`. La app detecta si
+> falta (`usePhase3Ready`) y mantiene operativos el resto de módulos; las funciones nuevas se
+> activan al aplicarla y recargar. `npm run check:supabase` confirma esquema, RLS y RPC.
+> Las migraciones de fases 1 y 2 ya deben estar aplicadas.
 
 ## Instalación y conexión de Supabase (paso a paso)
 
@@ -40,14 +45,16 @@ Supabase (PostgreSQL + Auth anónima) · Vitest · PWA (vite-plugin-pwa).
    guarda. No actives CAPTCHA para esta app personal.
 3. **Aplica las migraciones, en orden.** Abre `SQL Editor → New query` y ejecuta:
    1. `supabase/migrations/20261201090000_init_finanzas.sql` (solo si aún no la aplicaste).
-   2. `supabase/migrations/20261212180000_phase2_quincenas_tarjeta.sql`.
+   2. `supabase/migrations/20261212180000_phase2_quincenas_tarjeta.sql` (si aún no la aplicaste).
+   3. `supabase/migrations/20261214120000_phase3_experiencia_reservas.sql`.
 
-   **No vuelvas a ejecutar la migración inicial si ya está aplicada.** La segunda es
-   incremental y agrega quincenas, tarjeta, deudas personales, presupuestos por período,
-   historial de precios y RPC nuevas sin borrar datos.
+   **No vuelvas a ejecutar las migraciones ya aplicadas.** La tercera es incremental y agrega
+   categorías de ingreso fijas, préstamos, reservas entre quincenas, triggers, RLS y RPC nuevas
+   sin borrar movimientos. Reasigna los ingresos que estaban en “Freelance” u otras categorías
+   de ingreso a “Otros ingresos” y elimina esas categorías de ingreso obsoletas.
    Alternativa con CLI:
    ```bash
-   npm run test:sql        # valida ambas migraciones antes de subirlas
+   npm run test:sql        # valida las tres migraciones antes de subirlas
    npx supabase login
    npx supabase link --project-ref TU_PROJECT_REF
    npx supabase db push
@@ -85,32 +92,45 @@ Supabase (PostgreSQL + Auth anónima) · Vitest · PWA (vite-plugin-pwa).
 
 ## Funcionalidades
 
-- **Dashboard** enfocado en el mes y la quincena en curso: recibido, gastado, disponible,
-  reservado, ahorro, deudas pendientes; próximos pagos; gastos por categoría; control de
-  tarjeta y acciones rápidas.
-- **Mis quincenas** (nuevo): dos pagos por mes, ventana de obligaciones de los días 1–14 del
-  mes siguiente, ingreso esperado vs. recibido, obligaciones asignadas, reserva de tarjeta y
-  deudas, ahorro planificado, presupuesto repartido por quincena y distribución 50/30/20.
-- **Calendario financiero** (nuevo): ingresos, vencimientos, suscripciones, cuotas de tarjeta
-  con fecha, deudas y ahorros; filtros por tipo y quincena.
-- **Tarjeta de crédito** (nuevo): BBVA Mastercard Gold, compras, amortización francesa,
-  tasas configurables con vigencia/fuente, cuotas reales vs. proyección, pagos y simulador de
-  abonos A–D.
-- **Ingresos** con estados esperado/recibido, planificación quincenal, filtros por mes, año,
-  categoría, estado y búsqueda; edición, eliminación con confirmación y marcado rápido.
-- **Gastos** variables con registro rápido y filtros; obligaciones fijas con plantillas
-  recurrentes (semanal, quincenal, mensual, anual), asignación de quincena, estados
-  pendiente/próximo/vencido/pagado, pago con fecha/valor/cuenta reales e idempotencia.
+- **Navegación en seis apartados**: Inicio, Movimientos (Ingresos, Gastos, Transferencias),
+  Planificación (Mi quincena, Gastos fijos, Reservas, Ahorro, Presupuestos, Calendario),
+  Deudas (Tarjeta, Deudas personales), Estadísticas y Configuración (Cuentas, Categorías y
+  preferencias). En móvil: barra inferior + “Más” agrupado.
+- **Inicio** enfocado en decisiones: **Disponible para gastar = saldo real de cuentas −
+  reservas vigentes**; resumen compacto del mes (ingresos ganados, gastos, ahorro, deudas),
+  próximos pagos, mi quincena y tres acciones rápidas (gasto, ingreso, transferencia).
+- **Registrar movimiento** (simplificado): Gasto (valor, fecha de hoy, descripción, categoría,
+  cuenta), Ingreso (Salario u Otros ingresos; origen libre obligatorio; casilla “Debo
+  devolverlo” que crea préstamo + deuda sin contar como ingreso ganado) y Transferencia
+  (origen, destino, descripción opcional). Fecha de hoy por defecto; no cierra si falla.
+- **Mis quincenas**: obligaciones del período, reservas para pagos futuros asignadas desde
+  cada quincena, plan de ahorro, presupuesto repartido y distribución 50/30/20.
+- **Reservas para pagos futuros**: un objetivo (tarjeta, deuda u otro pago) se financia desde
+  varias quincenas; muestra reservado y faltante, impide duplicados/excesos y recalcula al
+  cambiar el objetivo. Son asignaciones presupuestales, no movimientos ni pagos.
+- **Gastos fijos**: página propia en Planificación con plantillas recurrentes, obligaciones
+  pendientes, pago real e idempotencia. **Gastos** en Movimientos queda para el día a día.
+- **Tarjeta de crédito**: vista simple por pestañas (Resumen, Compras, Cuotas, Simulador,
+  Tasas y pagos). Resumen con saldo, fecha límite, cuota estimada y reserva del próximo pago;
+  “Configurar tarjeta” edita banco, nombre, corte, pago, tasa mensual/EA, vigencia y
+  confirmación. Proyecciones y fórmulas quedan en pestañas secundarias.
+- **Ingresos** con estados esperado/recibido, planificación quincenal, filtros y préstamos
+  marcados (sin edición/eliminación directa para conservar la deuda asociada).
+- **Transferencias** con listado por período, alta y eliminación; no son ingreso ni gasto.
+- **Calendario financiero**: ingresos, vencimientos, suscripciones, cuotas de tarjeta con
+  fecha, deudas y ahorros; filtros por tipo y quincena.
 - **Cuentas** con saldo inicial, saldo actual calculado, archivado y transferencias atómicas.
 - **Presupuestos** mensuales por categoría, con gasto real, restante, % utilizado y alertas
   al 80 %, 100 % y excedido; reparto entre las dos quincenas; 50/30/20 editable.
 - **Ahorros y metas** con aportes reservados o transferidos, historial y progreso.
 - **Deudas personales** con prioridad, abonos/pagos parciales, historial y próximos
   vencimientos; no se mezclan con la tarjeta de crédito.
-- **Reportes** por mes o año, filtros por categoría y tipo, comparación mensual, balance
-  anual, categorías principales y exportación CSV/JSON.
-- **Configuración**: categorías (crear, editar, archivar/reactivar), porcentajes 50/30/20,
-  respaldos, identidad y carga de los datos iniciales.
+- **Estadísticas** por mes o año, filtros por categoría y tipo, comparación mensual, balance
+  anual, categorías principales y exportación CSV/JSON. Los préstamos no cuentan como ingreso.
+- **Configuración**: categorías de gasto (crear, editar, archivar, eliminar con reasignación
+  segura o archivo), categorías de ingreso fijas (Salario/Otros ingresos), accesos a cuentas,
+  gastos fijos y reservas, moneda COP, porcentajes 50/30/20, respaldos, identidad y carga de
+  los datos iniciales.
 - **PWA instalable** con manifest, iconos y service worker. Sin sincronización offline.
 
 ## Solución de problemas de conexión
@@ -182,8 +202,15 @@ Están documentadas en `docs/FINANCIAL_RULES.md`. Resumen:
 - Transferencias: una sola fila atómica; no alteran el patrimonio.
 - Quincenas: el pago del 15 cubre del 15 al fin de mes; el de fin de mes cubre los días 1–14
   del mes siguiente. Las reservas no descuentan el banco hasta pagar.
-- Disponible quincenal = recibido − gastos pagados − obligaciones pendientes − reserva de
-  tarjeta − deudas con vencimiento − ahorro aportado.
+- Disponible quincenal = recibido − gastos pagados − obligaciones pendientes − reservas
+  asignadas − reserva de tarjeta − deudas con vencimiento − ahorro aportado.
+- Disponible global (Inicio) = saldo real de cuentas − (gastos pendientes + objetivos de
+  reserva activos completos + próxima cuota de tarjeta sin objetivo + ahorro aportado). No se
+  restan dos veces gastos pagados ni se duplica la reserva automática cuando hay objetivo.
+- Préstamos recibidos: suman al saldo de la cuenta y crean una deuda, pero no cuentan como
+  ingreso ganado en estadísticas, categorías ni resumen de ingresos.
+- Categorías: los ingresos solo usan Salario/Otros ingresos; eliminar una categoría de gasto
+  en uso reasigna movimientos, recurrentes y presupuestos, nunca borra movimientos.
 - Ahorro: única fuente = aportes; los transferidos mueven cuentas, los reservados no.
 - Deuda personal pendiente = valor inicial − pagos; cada pago es un gasto pagado enlazado.
 - Tarjeta: compra = deuda (no gasto); pago = gasto real + reducción de capital. Proyecciones e
@@ -251,13 +278,15 @@ npm run build
 Las pruebas unitarias cubren cálculos de ingresos/gastos, saldos, transferencias,
 presupuestos, recurrencias, deudas, ahorros, filtros, dinero en centavos, ventanas
 quincenales (28/29/30/31 días), disponibilidad/reservas, amortización francesa, fechas de
-corte/pago, cuotas reales y escenarios de abonos. Actualmente son **61 pruebas**.
+corte/pago, cuotas reales, escenarios de abonos, préstamos (exclusión de ingreso ganado) y
+disponibilidad global/reservas entre quincenas. Actualmente son **69 pruebas**.
 
-`npm run test:sql` ejecuta las dos migraciones sobre PostgreSQL embebido (PGlite) con stubs
-mínimos de `auth` y valida **39 comprobaciones**: RLS por identidad, semilla, transferencias,
+`npm run test:sql` ejecuta las tres migraciones sobre PostgreSQL embebido (PGlite) con stubs
+mínimos de `auth` y valida **50 comprobaciones**: RLS por identidad, semilla, transferencias,
 pagos de deuda, aportes, eliminaciones atómicas, triggers, presupuestos, recurrencias,
-datos iniciales idempotentes y pagos de tarjeta. Es una aproximación local; confirma además
-las RPC/RLS en tu proyecto Supabase con `docs/MANUAL_TESTS.md`.
+datos iniciales idempotentes, pagos de tarjeta, préstamos con deuda asociada, reservas sin
+duplicados/excesos y borrado seguro de categorías con reasignación. Es una aproximación
+local; confirma además las RPC/RLS en tu proyecto Supabase con `docs/MANUAL_TESTS.md`.
 
 ## Estructura
 

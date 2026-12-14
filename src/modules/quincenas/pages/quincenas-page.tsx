@@ -15,6 +15,7 @@ import {
   PiggyBank,
   Plus,
   Repeat,
+  Target,
   Wallet,
 } from 'lucide-react'
 import { useQuickAdd } from '@/components/layout/app-shell'
@@ -46,6 +47,11 @@ import { useDebtPayments, useDebts } from '@/hooks/use-debts'
 import { useIncomeSchedules } from '@/hooks/use-income-schedules'
 import { usePayPeriodPlans } from '@/hooks/use-pay-period-plans'
 import { useGenerateRecurringExpenses } from '@/hooks/use-recurring'
+import {
+  usePhase3Ready,
+  useReserveAllocations,
+  useReserveTargets,
+} from '@/hooks/use-reserves'
 import { useSavingsContributions } from '@/hooks/use-savings'
 import {
   useMoveTransactionPeriod,
@@ -76,6 +82,10 @@ import {
   cardPeriodReserve,
 } from '@/domain/credit-card'
 import { buildReferenceDistribution } from '@/domain/financial'
+import {
+  buildReserveProgress,
+  reserveAllocationsForPeriod,
+} from '@/domain/reserves'
 import { addMonthsToPeriod, formatDateShort, makeISODate } from '@/lib/dates'
 import { formatCOP, formatPercent, sumCents } from '@/lib/money'
 import { cn, toErrorMessage } from '@/lib/utils'
@@ -84,6 +94,7 @@ import type {
   PayPeriod,
   PayPeriodRef,
   PeriodBudgetRow,
+  ReserveTarget,
   Transaction,
 } from '@/types/domain'
 import { BudgetAllocationDialog } from '../components/budget-allocation-dialog'
@@ -91,6 +102,8 @@ import { IncomeScheduleDialog } from '../components/income-schedule-dialog'
 import { PeriodPlanDialog } from '../components/period-plan-dialog'
 import { ObligationPaymentDialog } from '@/modules/expenses/components/obligation-payment-dialog'
 import { TransactionFormDialog } from '@/modules/transactions/components/transaction-form-dialog'
+import { ReserveAllocationDialog } from '@/modules/reservas/components/reserve-allocation-dialog'
+import { ReserveTargetDialog } from '@/modules/reservas/components/reserve-target-dialog'
 
 function stateVariant(state: ReturnType<typeof obligationState>): 'income' | 'warning' | 'expense' | 'muted' {
   if (state === 'paid') return 'income'
@@ -119,6 +132,9 @@ export function QuincenasPage() {
   const actualsQuery = useCardActuals()
   const cardPaymentsQuery = useCardPayments()
   const settingsQuery = useBudgetSettings()
+  const phase3Ready = usePhase3Ready()
+  const reserveTargetsQuery = useReserveTargets(phase3Ready)
+  const reserveAllocationsQuery = useReserveAllocations(phase3Ready)
   const generateMutation = useGenerateRecurringExpenses()
   const moveMutation = useMoveTransactionPeriod()
 
@@ -128,6 +144,8 @@ export function QuincenasPage() {
   const [planDialogOpen, setPlanDialogOpen] = useState(false)
   const [allocationRow, setAllocationRow] = useState<PeriodBudgetRow | null>(null)
   const [paymentTransaction, setPaymentTransaction] = useState<Transaction | null>(null)
+  const [reserveTargetDialogOpen, setReserveTargetDialogOpen] = useState(false)
+  const [allocatingTarget, setAllocatingTarget] = useState<ReserveTarget | null>(null)
 
   const queries = [
     transactionsQuery,
@@ -146,8 +164,12 @@ export function QuincenasPage() {
     cardPaymentsQuery,
     settingsQuery,
   ]
-  const loading = queries.some((query) => query.isPending)
-  const error = queries.find((query) => query.error)?.error
+  const reservesLoading =
+    phase3Ready && (reserveTargetsQuery.isPending || reserveAllocationsQuery.isPending)
+  const loading = queries.some((query) => query.isPending) || reservesLoading
+  const error =
+    queries.find((query) => query.error)?.error ??
+    (phase3Ready ? (reserveTargetsQuery.error ?? reserveAllocationsQuery.error) : null)
 
   const transactions = transactionsQuery.data ?? []
   const categories = categoriesQuery.data ?? []
@@ -164,6 +186,10 @@ export function QuincenasPage() {
   const actuals = actualsQuery.data ?? []
   const cardPayments = cardPaymentsQuery.data ?? []
   const settings = settingsQuery.data ?? { needsPct: 50, wantsPct: 30, savingsPct: 20 }
+  const reserveTargets = phase3Ready ? (reserveTargetsQuery.data ?? []) : []
+  const reserveAllocations = phase3Ready ? (reserveAllocationsQuery.data ?? []) : []
+  const activeReserveTargets = reserveTargets.filter((target) => target.isActive)
+  const reserveProgress = buildReserveProgress(activeReserveTargets, reserveAllocations)
 
   const plan = plans.find(
     (item) =>
@@ -192,13 +218,23 @@ export function QuincenasPage() {
         actuals: activeActuals,
       })
     : []
+  const hasCardTarget = activeReserveTargets.some((target) => target.kind === 'card')
+  const hasDebtTarget = activeReserveTargets.some((target) => target.kind === 'debt')
   const cardReserveInfo = cardPeriodReserve({ ref, rows: cardRows, payments: activePayments })
+  const cardReserveForPeriod = hasCardTarget ? 0 : cardReserveInfo.reserveCents
   const cardSummaryOutstanding = activeCard
     ? cardOutstanding(activePurchases, activePayments)
     : 0
-  const debtsDueCents = personalDebtReserveForPeriod(debts, debtPayments, ref)
-  const debtDueItems = debts
-    .filter((debt) => debt.dueDate && isDateInPayPeriodWindow(debt.dueDate, ref))
+  const debtsDueCents = hasDebtTarget ? 0 : personalDebtReserveForPeriod(debts, debtPayments, ref)
+  const reserveAllocationsCents = reserveAllocationsForPeriod(
+    reserveTargets,
+    reserveAllocations,
+    ref,
+  )
+  const debtDueItems = (hasDebtTarget
+    ? []
+    : debts.filter((debt) => debt.dueDate && isDateInPayPeriodWindow(debt.dueDate, ref))
+  )
     .map((debt) => {
       const paid = sumCents(
         debtPayments
@@ -217,10 +253,20 @@ export function QuincenasPage() {
         contributions,
         schedules,
         plan,
-        cardReserveCents: cardReserveInfo.reserveCents,
+        cardReserveCents: cardReserveForPeriod,
         debtsDueCents,
+        reserveAllocationsCents,
       }),
-    [ref, transactions, contributions, schedules, plan, cardReserveInfo.reserveCents, debtsDueCents],
+    [
+      ref,
+      transactions,
+      contributions,
+      schedules,
+      plan,
+      cardReserveForPeriod,
+      debtsDueCents,
+      reserveAllocationsCents,
+    ],
   )
 
   const budgetRows = useMemo(
@@ -244,7 +290,7 @@ export function QuincenasPage() {
   const categoryMap = new Map(categories.map((category) => [category.id, category]))
   const window = payPeriodWindow(ref)
   const availableBeforeSavings =
-    summary.incomeReceivedCents - summary.expensePaidCents - summary.committedCents
+    summary.totalReceivedCents - summary.expensePaidCents - summary.committedCents
   const matchingSchedules = schedules.filter((schedule) => scheduleMatchesPeriod(schedule, ref))
   const expectedFromSchedules = sumCents(
     matchingSchedules.map((schedule) => schedule.amountCents),
@@ -274,13 +320,14 @@ export function QuincenasPage() {
   const flowSegments = [
     { label: 'Gastado', value: summary.expensePaidCents, className: 'bg-expense' },
     { label: 'Obligaciones', value: summary.pendingObligationsCents, className: 'bg-warning' },
+    { label: 'Reservas', value: summary.reserveAllocationsCents, className: 'bg-chart-2' },
     { label: 'Tarjeta', value: summary.cardReserveCents, className: 'bg-info' },
     { label: 'Deudas', value: summary.debtsDueCents, className: 'bg-chart-4' },
     { label: 'Ahorro', value: summary.savingsCents, className: 'bg-primary' },
     { label: 'Disponible', value: Math.max(0, summary.availableCents), className: 'bg-income/50' },
   ].filter((segment) => segment.value > 0)
   const flowTotal = Math.max(
-    summary.incomeReceivedCents,
+    summary.totalReceivedCents,
     sumCents(flowSegments.map((segment) => segment.value)),
   )
 
@@ -429,17 +476,21 @@ export function QuincenasPage() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
           <StatCard
             label="Ingreso recibido"
-            value={formatCOP(summary.incomeReceivedCents)}
+            value={formatCOP(summary.totalReceivedCents)}
             icon={ArrowDownLeft}
             tone="income"
-            hint={`Esperado ${formatCOP(summary.expectedIncomeCents)}`}
+            hint={
+              summary.loanIncomeCents > 0
+                ? `Incluye préstamo ${formatCOP(summary.loanIncomeCents)}`
+                : `Esperado ${formatCOP(summary.expectedIncomeCents)}`
+            }
           />
           <StatCard
             label="Disponible"
             value={formatCOP(summary.availableCents)}
             icon={Wallet}
             tone={summary.availableCents >= 0 ? 'savings' : 'expense'}
-            hint="Después de gastos, obligaciones y ahorro"
+            hint="Después de gastos, obligaciones, reservas y ahorro"
           />
           <StatCard
             label="Obligaciones"
@@ -467,7 +518,7 @@ export function QuincenasPage() {
             value={formatCOP(summary.committedCents)}
             icon={LockKeyhole}
             tone="info"
-            hint={`Tarjeta ${formatCOP(summary.cardReserveCents)} · Deudas ${formatCOP(summary.debtsDueCents)}`}
+            hint={`Reservas ${formatCOP(summary.reserveAllocationsCents)} · Tarjeta ${formatCOP(summary.cardReserveCents)} · Deudas ${formatCOP(summary.debtsDueCents)}`}
           />
         </div>
 
@@ -476,8 +527,8 @@ export function QuincenasPage() {
             <div>
               <p className="text-sm font-medium">Distribución de este pago</p>
               <p className="text-xs text-subtle">
-                {formatCOP(summary.incomeReceivedCents)} recibidos ·{' '}
-                {formatCOP(summary.reservedCents)} reservados (obligaciones + ahorro)
+                {formatCOP(summary.totalReceivedCents)} recibidos ·{' '}
+                {formatCOP(summary.reservedCents)} reservados (obligaciones + reservas + ahorro)
               </p>
             </div>
             {summary.availableCents < 0 && (
@@ -748,7 +799,11 @@ export function QuincenasPage() {
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-muted">Recibido</span>
-                  <span className="tabular font-medium">{formatCOP(summary.incomeReceivedCents)}</span>
+                  <span className="tabular font-medium">{formatCOP(summary.totalReceivedCents)}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted">Reservas de esta quincena</span>
+                  <span className="tabular font-medium">{formatCOP(summary.reserveAllocationsCents)}</span>
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-muted">Disponible antes de ahorro</span>
@@ -777,6 +832,90 @@ export function QuincenasPage() {
                 )}
               </CardContent>
             </Card>
+
+            {phase3Ready && (
+              <Card>
+                <CardHeader className="flex-row items-start justify-between gap-2">
+                  <div>
+                    <CardTitle>Reservas para pagos futuros</CardTitle>
+                    <CardDescription>Aparta desde esta quincena para una cuota o deuda.</CardDescription>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setReserveTargetDialogOpen(true)}
+                  >
+                    <Plus className="size-3.5" />
+                    Nueva
+                  </Button>
+                </CardHeader>
+                <CardContent>
+                  {reserveProgress.length === 0 ? (
+                    <EmptyState
+                      icon={Target}
+                      title="Sin reservas"
+                      description="Crea una reserva y asígnale un monto desde esta quincena."
+                      action={
+                        <Button size="sm" onClick={() => setReserveTargetDialogOpen(true)}>
+                          <Plus className="size-3.5" />
+                          Crear reserva
+                        </Button>
+                      }
+                    />
+                  ) : (
+                    <div className="space-y-3">
+                      {reserveProgress.map((row) => {
+                        const thisPeriodAllocation = row.allocations.find(
+                          (allocation) =>
+                            allocation.period === ref.period &&
+                            allocation.periodMonth === makeISODate(ref.year, ref.month, 1),
+                        )
+                        return (
+                          <div
+                            key={row.target.id}
+                            className="rounded-xl border border-border bg-surface/40 p-3"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium">{row.target.name}</p>
+                                <p className="text-[11px] text-subtle">
+                                  Reservado {formatCOP(row.reservedCents)} de{' '}
+                                  {formatCOP(row.target.targetAmountCents)}
+                                </p>
+                              </div>
+                              <Badge variant={row.remainingCents === 0 ? 'income' : 'outline'}>
+                                {row.remainingCents === 0 ? 'Completa' : 'En curso'}
+                              </Badge>
+                            </div>
+                            <Progress
+                              value={row.progressPct}
+                              className="mt-2"
+                              barClassName={row.remainingCents === 0 ? 'bg-income' : 'bg-primary'}
+                            />
+                            <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="text-subtle">
+                                Esta quincena {formatCOP(thisPeriodAllocation?.amountCents ?? 0)} ·
+                                Falta {formatCOP(row.remainingCents)}
+                              </span>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setAllocatingTarget(row.target)}
+                              >
+                                {thisPeriodAllocation ? 'Editar' : 'Asignar'}
+                              </Button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                      <Button variant="ghost" size="sm" asChild className="w-full">
+                        <Link to="/reservas">Ver todas las reservas</Link>
+                      </Button>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
 
             <Card>
               <CardHeader className="flex-row items-start justify-between gap-2">
@@ -883,7 +1022,7 @@ export function QuincenasPage() {
                   <p className="text-subtle">Sin tarjeta registrada.</p>
                 )}
                 <div className="flex justify-between gap-2 rounded-lg border border-border bg-surface/50 p-2.5">
-                  <span className="text-subtle">Reserva tarjeta esta quincena</span>
+                  <span className="text-subtle">Reserva automática de tarjeta</span>
                   <span className="tabular font-medium">{formatCOP(summary.cardReserveCents)}</span>
                 </div>
                 <div className="flex justify-between gap-2 rounded-lg border border-border bg-surface/50 p-2.5">
@@ -970,6 +1109,19 @@ export function QuincenasPage() {
         open={paymentTransaction !== null}
         onOpenChange={(open) => !open && setPaymentTransaction(null)}
         transaction={paymentTransaction}
+      />
+
+      <ReserveTargetDialog
+        open={reserveTargetDialogOpen}
+        onOpenChange={setReserveTargetDialogOpen}
+      />
+
+      <ReserveAllocationDialog
+        open={allocatingTarget !== null}
+        onOpenChange={(open) => !open && setAllocatingTarget(null)}
+        target={allocatingTarget}
+        allocations={reserveAllocations}
+        defaultRef={ref}
       />
     </>
   )

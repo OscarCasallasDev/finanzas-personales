@@ -81,8 +81,6 @@ export function CategoryDialog({
     form.reset(buildDefaults(category, defaultKind))
   }, [open, category, defaultKind, form])
 
-  const kind = form.watch('kind')
-
   const onSubmit = form.handleSubmit(async (values) => {
     try {
       if (category) {
@@ -116,8 +114,7 @@ export function CategoryDialog({
         <DialogHeader>
           <DialogTitle>{category ? 'Editar categoría' : 'Nueva categoría'}</DialogTitle>
           <DialogDescription>
-            Las categorías se archivan, no se eliminan: los movimientos históricos conservan su
-            categoría.
+            Crea o edita categorías de gasto. Los ingresos usan Salario u Otros ingresos.
           </DialogDescription>
         </DialogHeader>
 
@@ -138,61 +135,35 @@ export function CategoryDialog({
             />
           </FormField>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Tipo" htmlFor="category-kind" error={form.formState.errors.kind?.message}>
-              <Controller
-                control={form.control}
-                name="kind"
-                render={({ field }) => (
-                  <Select
-                    value={field.value}
-                    onValueChange={(value) => field.onChange(value as CategoryKind)}
-                    disabled={Boolean(category)}
-                  >
-                    <SelectTrigger id="category-kind">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="expense">Gasto</SelectItem>
-                      <SelectItem value="income">Ingreso</SelectItem>
-                    </SelectContent>
-                  </Select>
-                )}
-              />
-            </FormField>
-
-            {kind === 'expense' && (
-              <FormField
-                label="Clasificación 50/30/20"
-                htmlFor="category-bucket"
-                error={form.formState.errors.bucket?.message}
-              >
-                <Controller
-                  control={form.control}
-                  name="bucket"
-                  render={({ field }) => (
-                    <Select
-                      value={field.value ?? 'wants'}
-                      onValueChange={(value) => field.onChange(value as BudgetBucket)}
-                    >
-                      <SelectTrigger id="category-bucket">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(BUCKET_LABELS)
-                          .filter(([value]) => value !== 'savings')
-                          .map(([value, label]) => (
-                            <SelectItem key={value} value={value}>
-                              {label}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                />
-              </FormField>
-            )}
-          </div>
+          <FormField
+            label="Clasificación 50/30/20"
+            htmlFor="category-bucket"
+            error={form.formState.errors.bucket?.message}
+          >
+            <Controller
+              control={form.control}
+              name="bucket"
+              render={({ field }) => (
+                <Select
+                  value={field.value ?? 'wants'}
+                  onValueChange={(value) => field.onChange(value as BudgetBucket)}
+                >
+                  <SelectTrigger id="category-bucket">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(BUCKET_LABELS)
+                      .filter(([value]) => value !== 'savings')
+                      .map(([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+          </FormField>
 
           <FormField label="Color" error={form.formState.errors.color?.message}>
             <Controller

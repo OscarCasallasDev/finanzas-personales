@@ -1,23 +1,19 @@
-import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   CalendarClock,
   CreditCard,
   HandCoins,
   PiggyBank,
-  Plus,
   Wallet,
-  Zap,
 } from 'lucide-react'
 import { useQuickAdd } from '@/components/layout/app-shell'
 import { PageHeader } from '@/components/shared/page-header'
 import { PeriodSelector } from '@/components/shared/period-selector'
 import { SeedInitialDataCard } from '@/components/shared/seed-initial-data'
-import { StatCard } from '@/components/shared/stat-card'
 import { EmptyState, ErrorState, LoadingCards } from '@/components/shared/states'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -27,8 +23,6 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { useAccounts } from '@/hooks/use-accounts'
-import { useBudgetSettings } from '@/hooks/use-budgets'
-import { useCategories } from '@/hooks/use-categories'
 import {
   useCardActuals,
   useCardPayments,
@@ -40,23 +34,23 @@ import { useDebtPayments, useDebts } from '@/hooks/use-debts'
 import { useIncomeSchedules } from '@/hooks/use-income-schedules'
 import { usePayPeriodPlans } from '@/hooks/use-pay-period-plans'
 import { usePeriod } from '@/hooks/use-period'
+import {
+  usePhase3Ready,
+  useReserveAllocations,
+  useReserveTargets,
+} from '@/hooks/use-reserves'
 import { useSavingsContributions } from '@/hooks/use-savings'
 import { useTransactions } from '@/hooks/use-transactions'
-import {
-  categoryBreakdown,
-  buildDebtProgress,
-  netWorth,
-} from '@/domain/financial'
+import { buildDebtProgress } from '@/domain/financial'
 import {
   currentPayPeriod,
-  isSamePayPeriod,
-  payPeriodLabel,
   payPeriodMonthLabel,
   payPeriodsForMonth,
+  payPeriodWindow,
   personalDebtReserveForPeriod,
   summarizeMonth,
   summarizePayPeriod,
-  transactionPayPeriod,
+  PAY_PERIOD_LABELS,
 } from '@/domain/pay-periods'
 import {
   buildCardScheduleRows,
@@ -64,32 +58,107 @@ import {
   cardOutstanding,
   cardPeriodReserve,
 } from '@/domain/credit-card'
-import { formatDateShort, todayISO } from '@/lib/dates'
-import { formatCOP, formatPercent, sumCents } from '@/lib/money'
+import { computeGlobalAvailability, reserveAllocationsForPeriod } from '@/domain/reserves'
+import { formatDateShort, makeISODate, periodLabel, todayISO } from '@/lib/dates'
+import { formatCOP, sumCents } from '@/lib/money'
 import { cn, toErrorMessage } from '@/lib/utils'
-import { ExpenseCategoryChart } from '../components/dashboard-charts'
+import type { CardScheduleRow, Transaction } from '@/types/domain'
 
 type UpcomingItem = {
   id: string
-  date: string
+  date: string | null
   name: string
   amountCents: number
-  kind: 'expense' | 'card' | 'debt'
+  kind: 'fixed' | 'expense' | 'card' | 'debt'
   link: string
 }
 
-const UPCOMING_KIND_LABELS = {
-  expense: 'Obligación',
+const UPCOMING_KIND_LABELS: Record<UpcomingItem['kind'], string> = {
+  fixed: 'Gasto fijo',
+  expense: 'Gasto',
   card: 'Tarjeta',
   debt: 'Deuda',
-} as const
+}
+
+function cardRowsFor(
+  card: { id: string } & Parameters<typeof buildCardScheduleRows>[0]['card'],
+  purchases: Parameters<typeof buildCardScheduleRows>[0]['purchases'],
+  rates: Parameters<typeof buildCardScheduleRows>[0]['rates'],
+  actuals: Parameters<typeof buildCardScheduleRows>[0]['actuals'],
+): CardScheduleRow[] {
+  const cardPurchases = purchases.filter((purchase) => purchase.cardId === card.id)
+  return buildCardScheduleRows({
+    card,
+    purchases: cardPurchases,
+    rates: rates.filter((rate) => rate.cardId === card.id),
+    actuals: actuals.filter((actual) =>
+      cardPurchases.some((purchase) => purchase.id === actual.purchaseId),
+    ),
+  })
+}
+
+function nextPayments(
+  transactions: readonly Transaction[],
+  cards: ReadonlyArray<{
+    name: string
+    nextAmountCents: number
+    nextDueDate: string | null
+  }>,
+  debtProgress: Array<{
+    debt: { id: string; name: string; dueDate: string | null }
+    isPaid: boolean
+    outstandingCents: number
+  }>,
+): UpcomingItem[] {
+  const items: UpcomingItem[] = [
+    ...transactions
+      .filter((transaction) => transaction.type === 'expense' && transaction.status === 'pending')
+      .map((transaction) => ({
+        id: `tx-${transaction.id}`,
+        date: transaction.dueDate ?? transaction.date,
+        name: transaction.name,
+        amountCents: transaction.expectedAmountCents ?? transaction.amountCents,
+        kind: (transaction.expenseKind === 'fixed' ? 'fixed' : 'expense') as UpcomingItem['kind'],
+        link: transaction.expenseKind === 'fixed' ? '/gastos-fijos' : '/gastos',
+      })),
+    ...cards
+      .filter((card) => card.nextAmountCents > 0)
+      .map((card, index) => ({
+        id: `card-${index}`,
+        date: card.nextDueDate,
+        name: `Cuota ${card.name}`,
+        amountCents: card.nextAmountCents,
+        kind: 'card' as const,
+        link: '/tarjeta',
+      })),
+    ...debtProgress
+      .filter((row) => !row.isPaid && row.debt.dueDate)
+      .map((row) => ({
+        id: `debt-${row.debt.id}`,
+        date: row.debt.dueDate,
+        name: `Deuda · ${row.debt.name}`,
+        amountCents: row.outstandingCents,
+        kind: 'debt' as const,
+        link: '/deudas',
+      })),
+  ]
+
+  return items
+    .sort((a, b) => {
+      if (a.date && b.date) return a.date.localeCompare(b.date)
+      if (a.date) return -1
+      if (b.date) return 1
+      return a.name.localeCompare(b.name)
+    })
+    .slice(0, 6)
+}
 
 export function DashboardPage() {
   const { period } = usePeriod()
   const { openQuickAdd } = useQuickAdd()
+  const phase3Ready = usePhase3Ready()
   const transactionsQuery = useTransactions()
   const accountsQuery = useAccounts()
-  const categoriesQuery = useCategories()
   const schedulesQuery = useIncomeSchedules()
   const plansQuery = usePayPeriodPlans()
   const contributionsQuery = useSavingsContributions()
@@ -100,12 +169,12 @@ export function DashboardPage() {
   const purchasesQuery = useCardPurchases()
   const actualsQuery = useCardActuals()
   const paymentsQuery = useCardPayments()
-  const settingsQuery = useBudgetSettings()
+  const targetsQuery = useReserveTargets(phase3Ready)
+  const allocationsQuery = useReserveAllocations(phase3Ready)
 
-  const queries = [
+  const primaryQueries = [
     transactionsQuery,
     accountsQuery,
-    categoriesQuery,
     schedulesQuery,
     plansQuery,
     contributionsQuery,
@@ -116,14 +185,12 @@ export function DashboardPage() {
     purchasesQuery,
     actualsQuery,
     paymentsQuery,
-    settingsQuery,
   ]
-  const loading = queries.some((query) => query.isPending)
-  const error = queries.find((query) => query.error)?.error
+  const loading = primaryQueries.some((query) => query.isPending)
+  const error = primaryQueries.find((query) => query.error)?.error
 
   const transactions = transactionsQuery.data ?? []
   const accounts = accountsQuery.data ?? []
-  const categories = categoriesQuery.data ?? []
   const schedules = schedulesQuery.data ?? []
   const plans = plansQuery.data ?? []
   const contributions = contributionsQuery.data ?? []
@@ -134,6 +201,8 @@ export function DashboardPage() {
   const purchases = purchasesQuery.data ?? []
   const actuals = actualsQuery.data ?? []
   const cardPayments = paymentsQuery.data ?? []
+  const reserveTargets = phase3Ready ? (targetsQuery.data ?? []) : []
+  const reserveAllocations = phase3Ready ? (allocationsQuery.data ?? []) : []
 
   const activeCards = cards.filter((card) => card.isActive)
   const activeCardIds = new Set(activeCards.map((card) => card.id))
@@ -142,75 +211,32 @@ export function DashboardPage() {
   const activeActuals = actuals.filter((actual) =>
     activePurchases.some((purchase) => purchase.id === actual.purchaseId),
   )
-  const cardRows = useMemo(
-    () =>
-      activeCards.flatMap((card) => {
-        const cardPurchases = activePurchases.filter((purchase) => purchase.cardId === card.id)
-        return buildCardScheduleRows({
-          card,
-          purchases: cardPurchases,
-          rates: rates.filter((rate) => rate.cardId === card.id),
-          actuals: activeActuals.filter((actual) =>
-            cardPurchases.some((purchase) => purchase.id === actual.purchaseId),
-          ),
-        })
-      }),
-    [activeCards, activePurchases, activeActuals, rates],
-  )
 
-  const currentRef = currentPayPeriod()
-  const currentCardReserve = cardPeriodReserve({
-    ref: currentRef,
-    rows: cardRows,
-    payments: activeCardPayments,
-  }).reserveCents
-  const currentDebtDue = personalDebtReserveForPeriod(debts, debtPayments, currentRef)
-  const currentPlan = plans.find(
-    (plan) =>
-      plan.period === currentRef.period &&
-      plan.periodMonth ===
-        `${currentRef.year}-${String(currentRef.month).padStart(2, '0')}-01`,
-  )
-  const currentSummary = summarizePayPeriod({
-    ref: currentRef,
-    transactions,
-    contributions,
-    schedules,
-    plan: currentPlan ?? null,
-    cardReserveCents: currentCardReserve,
-    debtsDueCents: currentDebtDue,
+  const cardDetails = activeCards.map((card) => {
+    const rows = cardRowsFor(card, activePurchases, rates, activeActuals)
+    const payments = activeCardPayments.filter((payment) => payment.cardId === card.id)
+    const summary = buildCardSummary({
+      card,
+      purchases: activePurchases.filter((purchase) => purchase.cardId === card.id),
+      rates: rates.filter((rate) => rate.cardId === card.id),
+      actuals: activeActuals.filter((actual) =>
+        activePurchases.some(
+          (purchase) => purchase.id === actual.purchaseId && purchase.cardId === card.id,
+        ),
+      ),
+      payments,
+      today: todayISO(),
+    })
+    const hasTarget = reserveTargets.some(
+      (target) => target.isActive && target.kind === 'card' && target.linkedId === card.id,
+    )
+    return { card, rows, summary, hasTarget }
   })
-
-  const monthPeriods = payPeriodsForMonth(period.year, period.month)
-  const cardReserveByPeriod = {
-    mid: cardPeriodReserve({
-      ref: monthPeriods[0],
-      rows: cardRows,
-      payments: activeCardPayments,
-    }).reserveCents,
-    end: cardPeriodReserve({
-      ref: monthPeriods[1],
-      rows: cardRows,
-      payments: activeCardPayments,
-    }).reserveCents,
-  }
-  const debtsDueByPeriod = {
-    mid: personalDebtReserveForPeriod(debts, debtPayments, monthPeriods[0]),
-    end: personalDebtReserveForPeriod(debts, debtPayments, monthPeriods[1]),
-  }
-  const monthSummary = summarizeMonth({
-    year: period.year,
-    month: period.month,
-    transactions,
-    contributions,
-    schedules,
-    plans,
-    cardReserveByPeriod,
-    debtsDueByPeriod,
-  })
-
-  const debtProgress = buildDebtProgress(debts, debtPayments)
-  const personalOutstanding = sumCents(debtProgress.map((row) => row.outstandingCents))
+  const allCardRows = cardDetails.flatMap((detail) => detail.rows)
+  const hasAnyCardTarget = cardDetails.some((detail) => detail.hasTarget)
+  const cardFallbackCents = sumCents(
+    cardDetails.filter((detail) => !detail.hasTarget).map((detail) => detail.summary.nextAmountCents),
+  )
   const cardsOutstanding = sumCents(
     activeCards.map((card) =>
       cardOutstanding(
@@ -219,81 +245,131 @@ export function DashboardPage() {
       ),
     ),
   )
+
+  const availability = computeGlobalAvailability({
+    accounts,
+    transactions,
+    contributions,
+    reserveTargets,
+    cardFallbackCents,
+  })
+
+  const debtProgress = buildDebtProgress(debts, debtPayments)
+  const personalOutstanding = sumCents(debtProgress.map((row) => row.outstandingCents))
   const debtsPending = personalOutstanding + cardsOutstanding
-  const totalInAccounts = netWorth(accounts, transactions)
-  const featuredCard = activeCards[0] ?? null
-  const featuredCardSummary = featuredCard
-    ? buildCardSummary({
-        card: featuredCard,
-        purchases: activePurchases.filter((purchase) => purchase.cardId === featuredCard.id),
-        rates: rates.filter((rate) => rate.cardId === featuredCard.id),
-        actuals: activeActuals.filter((actual) =>
-          activePurchases.some((purchase) => purchase.id === actual.purchaseId),
-        ),
-        payments: activeCardPayments.filter((payment) => payment.cardId === featuredCard.id),
-        today: todayISO(),
-      })
-    : null
+  const monthPeriods = payPeriodsForMonth(period.year, period.month)
+  const hasDebtTarget = reserveTargets.some((target) => target.isActive && target.kind === 'debt')
 
-  const monthExpenses = transactions.filter(
-    (transaction) =>
-      transaction.type === 'expense' &&
-      transaction.status === 'settled' &&
-      monthPeriods.some((ref) =>
-        isSamePayPeriod(transactionPayPeriod(transaction), ref),
-      ),
+  const currentRef = currentPayPeriod()
+  const planFor = (ref: { year: number; month: number; period: 'mid' | 'end' }) =>
+    plans.find(
+      (plan) =>
+        plan.period === ref.period &&
+        plan.periodMonth === makeISODate(ref.year, ref.month, 1),
+    ) ?? null
+  const monthReserveAllocations = {
+    mid: reserveAllocationsForPeriod(reserveTargets, reserveAllocations, monthPeriods[0]),
+    end: reserveAllocationsForPeriod(reserveTargets, reserveAllocations, monthPeriods[1]),
+  }
+  const monthCardReserve = {
+    mid: hasAnyCardTarget
+      ? 0
+      : cardPeriodReserve({
+          ref: monthPeriods[0],
+          rows: allCardRows,
+          payments: activeCardPayments,
+        }).reserveCents,
+    end: hasAnyCardTarget
+      ? 0
+      : cardPeriodReserve({
+          ref: monthPeriods[1],
+          rows: allCardRows,
+          payments: activeCardPayments,
+        }).reserveCents,
+  }
+  const monthDebtReserve = {
+    mid: hasDebtTarget ? 0 : personalDebtReserveForPeriod(debts, debtPayments, monthPeriods[0]),
+    end: hasDebtTarget ? 0 : personalDebtReserveForPeriod(debts, debtPayments, monthPeriods[1]),
+  }
+  const monthSummaryWithReserves = summarizeMonth({
+    year: period.year,
+    month: period.month,
+    transactions,
+    contributions,
+    schedules,
+    plans,
+    cardReserveByPeriod: monthCardReserve,
+    debtsDueByPeriod: monthDebtReserve,
+    reserveAllocationsByPeriod: monthReserveAllocations,
+  })
+
+  const currentCardReserve = hasAnyCardTarget
+    ? 0
+    : cardPeriodReserve({
+        ref: currentRef,
+        rows: allCardRows,
+        payments: activeCardPayments,
+      }).reserveCents
+  const currentDebtReserve = hasDebtTarget
+    ? 0
+    : personalDebtReserveForPeriod(debts, debtPayments, currentRef)
+  const currentReserveAllocations = reserveAllocationsForPeriod(
+    reserveTargets,
+    reserveAllocations,
+    currentRef,
   )
-  const categoryData = categoryBreakdown(monthExpenses, categories, 'expense')
+  const currentSummary = summarizePayPeriod({
+    ref: currentRef,
+    transactions,
+    contributions,
+    schedules,
+    plan: planFor(currentRef),
+    cardReserveCents: currentCardReserve,
+    debtsDueCents: currentDebtReserve,
+    reserveAllocationsCents: currentReserveAllocations,
+  })
 
-  const upcoming: UpcomingItem[] = [
-    ...transactions
-      .filter((transaction) => transaction.type === 'expense' && transaction.status === 'pending')
-      .map((transaction) => ({
-        id: `tx-${transaction.id}`,
-        date: transaction.dueDate ?? transaction.date,
-        name: transaction.name,
-        amountCents: transaction.expectedAmountCents ?? transaction.amountCents,
-        kind: 'expense' as const,
-        link: '/gastos',
-      })),
-    ...cardRows
-      .filter((row) => row.dueDate && !row.isPaid)
-      .map((row) => ({
-        id: `card-${row.purchaseId}-${row.installmentNumber}`,
-        date: row.dueDate as string,
-        name: `Cuota tarjeta · ${row.purchaseName}`,
-        amountCents: row.actualTotalCents ?? row.projectedPaymentCents,
-        kind: 'card' as const,
-        link: '/tarjeta',
-      })),
-    ...debtProgress
-      .filter((row) => !row.isPaid && row.debt.dueDate)
-      .map((row) => ({
-        id: `debt-${row.debt.id}`,
-        date: row.debt.dueDate as string,
-        name: `Deuda · ${row.debt.name}`,
-        amountCents: row.outstandingCents,
-        kind: 'debt' as const,
-        link: '/deudas',
-      })),
-  ]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 6)
+  const segments = [
+    { label: 'Gastos', value: currentSummary.expensePaidCents, className: 'bg-expense' },
+    { label: 'Obligaciones', value: currentSummary.pendingObligationsCents, className: 'bg-warning' },
+    {
+      label: 'Reservas',
+      value: currentSummary.reserveAllocationsCents + currentSummary.cardReserveCents + currentSummary.debtsDueCents,
+      className: 'bg-info',
+    },
+    { label: 'Ahorro', value: currentSummary.savingsCents, className: 'bg-primary' },
+    { label: 'Disponible', value: Math.max(0, currentSummary.availableCents), className: 'bg-income/50' },
+  ].filter((segment) => segment.value > 0)
+  const segmentTotal = Math.max(
+    currentSummary.totalReceivedCents,
+    sumCents(segments.map((segment) => segment.value)),
+  )
+
+  const upcoming = nextPayments(
+    transactions,
+    cardDetails.map((detail) => ({
+      name: detail.card.name,
+      nextAmountCents: detail.summary.nextAmountCents,
+      nextDueDate: detail.summary.nextDueDate,
+    })),
+    debtProgress.map((row) => ({
+      debt: { id: row.debt.id, name: row.debt.name, dueDate: row.debt.dueDate },
+      isPaid: row.isPaid,
+      outstandingCents: row.outstandingCents,
+    })),
+  )
 
   if (loading) {
     return (
       <>
         <PageHeader
-          title="Dashboard"
-          description="Tu situación financiera, primero lo importante."
+          title="Inicio"
+          description="Tu dinero, claro y al día."
           actions={<PeriodSelector />}
         />
         <div className="space-y-4">
-          <LoadingCards count={6} />
-          <div className="grid gap-4 xl:grid-cols-3">
-            <div className="h-64 rounded-2xl border border-border bg-card xl:col-span-2" />
-            <div className="h-64 rounded-2xl border border-border bg-card" />
-          </div>
+          <LoadingCards count={4} />
+          <LoadingCards count={2} />
         </div>
       </>
     )
@@ -302,293 +378,280 @@ export function DashboardPage() {
   if (error) {
     return (
       <>
-        <PageHeader title="Dashboard" description="Tu situación financiera." />
+        <PageHeader title="Inicio" description="Tu dinero, claro y al día." />
         <ErrorState
           message={toErrorMessage(error)}
-          onRetry={() => queries.forEach((query) => void query.refetch())}
+          onRetry={() => primaryQueries.forEach((query) => void query.refetch())}
         />
       </>
     )
   }
 
+  const availableNegative = availability.availableCents < 0
+  const monthHint = monthSummaryWithReserves.loanIncomeCents > 0
+    ? `Préstamos: ${formatCOP(monthSummaryWithReserves.loanIncomeCents)} (aparte)`
+    : 'Solo ingresos ganados'
+
   return (
     <>
       <PageHeader
-        title="Dashboard"
-        description={`Resumen de ${period.year} en pagos quincenales. Primero obligaciones; después decisiones.`}
-        actions={
-          <>
-            <PeriodSelector />
-            <Button variant="secondary" asChild>
-              <Link to="/quincenas">
-                <CalendarClock className="size-4" />
-                Mis quincenas
-              </Link>
-            </Button>
-            <Button onClick={() => openQuickAdd('expense')}>
-              <Plus className="size-4" />
-              Registrar
-            </Button>
-          </>
-        }
+        title="Inicio"
+        description="Tu dinero, claro y al día."
+        actions={<PeriodSelector />}
       />
 
       <div className="space-y-4">
         <SeedInitialDataCard compact hideWhenSeeded />
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
-          <StatCard
-            label="Recibido en el mes"
-            value={formatCOP(monthSummary.incomeReceivedCents)}
-            icon={ArrowDownLeft}
-            tone="income"
-            hint={`Esperado ${formatCOP(monthSummary.expectedIncomeCents)}`}
+        <Card className="relative overflow-hidden border-primary/20 p-5 sm:p-6">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -right-24 -top-28 size-72 rounded-full bg-primary/10 blur-3xl"
           />
-          <StatCard
-            label="Gastado"
-            value={formatCOP(monthSummary.expensePaidCents)}
-            icon={ArrowUpRight}
-            tone="expense"
-            hint={`Pendiente ${formatCOP(monthSummary.pendingObligationsCents)}`}
-          />
-          <StatCard
-            label="Disponible"
-            value={formatCOP(monthSummary.availableCents)}
-            icon={Wallet}
-            tone={monthSummary.availableCents >= 0 ? 'savings' : 'expense'}
-            hint="Después de obligaciones y ahorro"
-          />
-          <StatCard
-            label="Reservado"
-            value={formatCOP(monthSummary.reservedCents)}
-            icon={HandCoins}
-            tone="info"
-            hint="Obligaciones + ahorro"
-          />
-          <StatCard
-            label="Ahorro"
-            value={formatCOP(monthSummary.savingsCents)}
-            icon={PiggyBank}
-            tone="savings"
-            hint={`Meta ${formatCOP(monthSummary.plannedSavingsCents)}`}
-          />
-          <StatCard
-            label="Deudas pendientes"
-            value={formatCOP(debtsPending)}
-            icon={CreditCard}
-            tone="warning"
-            hint={`Personal ${formatCOP(personalOutstanding)} · Tarjeta ${formatCOP(cardsOutstanding)}`}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-border bg-surface/50 px-4 py-2.5 text-[11px] text-subtle">
-          <span>
-            En cuentas activas: <strong className="text-muted">{formatCOP(totalInAccounts)}</strong>
-          </span>
-          <span>
-            Movimientos del mes: <strong className="text-muted">{monthSummary.transactionCount}</strong>
-          </span>
-          <span>
-            Quincena actual: <strong className="text-muted">{payPeriodLabel(currentRef)}</strong>
-          </span>
-        </div>
-
-        <div className="grid gap-4 xl:grid-cols-3">
-          <Card className="xl:col-span-2">
-            <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
+          <div className="relative">
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <CardTitle>Quincena en curso</CardTitle>
-                <CardDescription>{payPeriodMonthLabel(currentRef)}</CardDescription>
+                <p className="text-xs font-medium uppercase tracking-[0.16em] text-subtle">
+                  Disponible para gastar
+                </p>
+                <p
+                  className={cn(
+                    'mt-1.5 tabular text-[34px] font-semibold leading-none tracking-tight sm:text-[42px]',
+                    availableNegative ? 'text-expense' : 'text-foreground',
+                  )}
+                >
+                  {formatCOP(availability.availableCents)}
+                </p>
+                <p className="mt-2 text-xs text-muted">
+                  {availableNegative
+                    ? `Tus reservas superan el saldo en cuentas por ${formatCOP(Math.abs(availability.availableCents))}.`
+                    : 'Es lo que queda después de separar gastos pendientes, cuotas, reservas y ahorro.'}
+                </p>
               </div>
-              <Button variant="ghost" size="sm" asChild>
-                <Link to="/quincenas">Ver plan completo</Link>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => openQuickAdd('expense')}>
+                  <ArrowUpRight className="size-4" />
+                  Registrar gasto
+                </Button>
+                <Button variant="secondary" onClick={() => openQuickAdd('income')}>
+                  <ArrowDownLeft className="size-4 text-income" />
+                  Registrar ingreso
+                </Button>
+                <Button variant="secondary" onClick={() => openQuickAdd('transfer')}>
+                  <ArrowLeftRight className="size-4 text-info" />
+                  Transferir
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-3 border-t border-border/70 pt-4 sm:grid-cols-3">
+              <div>
+                <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-subtle">
+                  <Wallet className="size-3.5" /> Saldo en cuentas
+                </p>
+                <p className="tabular mt-1 text-lg font-semibold sm:text-xl">
+                  {formatCOP(availability.realBalanceCents)}
+                </p>
+              </div>
+              <div>
+                <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-subtle">
+                  <PiggyBank className="size-3.5" /> Reservado
+                </p>
+                <p className="tabular mt-1 text-lg font-semibold text-warning sm:text-xl">
+                  {formatCOP(availability.reservedCents)}
+                </p>
+                <p className="text-[10px] text-subtle">
+                  Pendientes {formatCOP(availability.pendingObligationsCents)} · Ahorro{' '}
+                  {formatCOP(availability.savingsCents)} · Reservas{' '}
+                  {formatCOP(availability.reserveTargetsCents + availability.cardFallbackCents)}
+                </p>
+              </div>
+              <div className="col-span-2 border-t border-border/70 pt-3 sm:col-span-1 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+                <p className="text-[11px] uppercase tracking-wide text-subtle">Deudas pendientes</p>
+                <p className="tabular mt-1 text-lg font-semibold text-expense sm:text-xl">
+                  {formatCOP(debtsPending)}
+                </p>
+                <p className="text-[10px] text-subtle">
+                  Tarjeta {formatCOP(cardsOutstanding)} · Personal {formatCOP(personalOutstanding)}
+                </p>
+              </div>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold">Resumen de {periodLabel(period).toLowerCase()}</p>
+              <p className="text-xs text-subtle">{monthHint}</p>
+            </div>
+            <Button variant="ghost" size="sm" asChild>
+              <Link to="/reportes">Ver estadísticas</Link>
+            </Button>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-subtle">
+                <ArrowDownLeft className="size-3.5 text-income" /> Ingresos
+              </p>
+              <p className="tabular mt-1 text-lg font-semibold text-income sm:text-xl">
+                {formatCOP(monthSummaryWithReserves.incomeReceivedCents)}
+              </p>
+            </div>
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-subtle">
+                <ArrowUpRight className="size-3.5 text-expense" /> Gastos
+              </p>
+              <p className="tabular mt-1 text-lg font-semibold text-expense sm:text-xl">
+                {formatCOP(monthSummaryWithReserves.expensePaidCents)}
+              </p>
+            </div>
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-subtle">
+                <PiggyBank className="size-3.5 text-primary" /> Ahorro
+              </p>
+              <p className="tabular mt-1 text-lg font-semibold sm:text-xl">
+                {formatCOP(monthSummaryWithReserves.savingsCents)}
+              </p>
+            </div>
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-subtle">
+                <CreditCard className="size-3.5 text-warning" /> Deudas
+              </p>
+              <p className="tabular mt-1 text-lg font-semibold sm:text-xl">
+                {formatCOP(debtsPending)}
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        <div className="grid gap-4 xl:grid-cols-2">
+          <Card>
+            <CardHeader className="flex-row items-start justify-between gap-3">
+              <div>
+                <CardTitle>Mi quincena</CardTitle>
+                <CardDescription>
+                  {PAY_PERIOD_LABELS[currentRef.period]} · {payPeriodMonthLabel(currentRef)}
+                  {' · '}cubre hasta {formatDateShort(payPeriodWindow(currentRef).end)}
+                </CardDescription>
+              </div>
+              <Button variant="secondary" size="sm" asChild>
+                <Link to="/quincenas">Ver detalle</Link>
               </Button>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <p className="text-[11px] uppercase tracking-wide text-subtle">Ingreso</p>
-                  <p className="tabular text-sm font-semibold text-income">
-                    {formatCOP(currentSummary.incomeReceivedCents)}
-                  </p>
-                  <p className="text-[10px] text-subtle">
-                    Esperado {formatCOP(currentSummary.expectedIncomeCents)}
+                  <p className="text-[11px] uppercase tracking-wide text-subtle">Recibido</p>
+                  <p className="tabular text-2xl font-semibold">
+                    {formatCOP(currentSummary.totalReceivedCents)}
                   </p>
                 </div>
-                <div>
-                  <p className="text-[11px] uppercase tracking-wide text-subtle">Obligaciones</p>
-                  <p className="tabular text-sm font-semibold text-warning">
-                    {formatCOP(currentSummary.pendingObligationsCents)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] uppercase tracking-wide text-subtle">Gastos</p>
-                  <p className="tabular text-sm font-semibold text-expense">
-                    {formatCOP(currentSummary.expensePaidCents)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[11px] uppercase tracking-wide text-subtle">Ahorro</p>
-                  <p className="tabular text-sm font-semibold text-primary">
-                    {formatCOP(currentSummary.savingsCents)}
-                  </p>
-                </div>
-                <div>
+                <div className="text-right">
                   <p className="text-[11px] uppercase tracking-wide text-subtle">Disponible</p>
                   <p
                     className={cn(
-                      'tabular text-sm font-semibold',
-                      currentSummary.availableCents < 0 ? 'text-expense' : 'text-foreground',
+                      'tabular text-2xl font-semibold',
+                      currentSummary.availableCents < 0 ? 'text-expense' : 'text-primary',
                     )}
                   >
                     {formatCOP(currentSummary.availableCents)}
                   </p>
                 </div>
               </div>
-              <div className="mt-3 flex flex-wrap gap-2 border-t border-border/70 pt-3 text-[11px] text-subtle">
-                <Badge variant="outline">Tarjeta {formatCOP(currentSummary.cardReserveCents)}</Badge>
-                <Badge variant="outline">Deudas {formatCOP(currentSummary.debtsDueCents)}</Badge>
-                {currentSummary.plannedSavingsCents > 0 && (
-                  <Badge variant="default">Meta ahorro {formatCOP(currentSummary.plannedSavingsCents)}</Badge>
-                )}
-                {currentSummary.availableCents < 0 && (
-                  <Badge variant="expense">Faltan {formatCOP(Math.abs(currentSummary.availableCents))}</Badge>
-                )}
+
+              {currentSummary.totalReceivedCents > 0 && (
+                <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-elevated">
+                  {segments.map((segment) => (
+                    <div
+                      key={segment.label}
+                      className={segment.className}
+                      style={{
+                        width: `${segmentTotal > 0 ? (segment.value / segmentTotal) * 100 : 0}%`,
+                      }}
+                      title={`${segment.label}: ${formatCOP(segment.value)}`}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
+                {segments.map((segment) => (
+                  <span key={segment.label} className="flex items-center justify-between gap-2 sm:justify-start">
+                    <span className="inline-flex items-center gap-1.5 text-subtle">
+                      <span className={cn('size-2 rounded-full', segment.className)} />
+                      {segment.label}
+                    </span>
+                    <span className="tabular text-muted">{formatCOP(segment.value)}</span>
+                  </span>
+                ))}
               </div>
+
+              {currentSummary.pendingObligationsCents > 0 && (
+                <p className="mt-3 text-[11px] text-subtle">
+                  Aún quedan {formatCOP(currentSummary.pendingObligationsCents)} en obligaciones
+                  pendientes de este período.
+                </p>
+              )}
+              {currentSummary.loanIncomeCents > 0 && (
+                <p className="mt-1 text-[11px] text-subtle">
+                  Incluye {formatCOP(currentSummary.loanIncomeCents)} de un préstamo recibido.
+                </p>
+              )}
             </CardContent>
           </Card>
 
           <Card>
-            <CardHeader className="flex-row items-start justify-between gap-2">
+            <CardHeader className="flex-row items-start justify-between gap-3">
               <div>
-                <CardTitle>Control de tarjeta</CardTitle>
-                <CardDescription>
-                  {featuredCard ? featuredCard.name : 'Sin tarjeta registrada'}
-                </CardDescription>
+                <CardTitle>Próximos pagos</CardTitle>
+                <CardDescription>Lo que viene primero.</CardDescription>
               </div>
               <Button variant="ghost" size="sm" asChild>
-                <Link to="/tarjeta">Ver</Link>
+                <Link to="/gastos-fijos">Gastos fijos</Link>
               </Button>
             </CardHeader>
             <CardContent>
-              {featuredCard && featuredCardSummary ? (
-                <div className="space-y-2 text-sm">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted">Capital pendiente</span>
-                    <span className="tabular font-medium">
-                      {formatCOP(featuredCardSummary.outstandingCents)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted">Próxima cuota</span>
-                    <span className="tabular font-medium">
-                      {formatCOP(featuredCardSummary.nextAmountCents)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted">Vence</span>
-                    <span className="text-muted">
-                      {featuredCardSummary.nextDueDate
-                        ? formatDateShort(featuredCardSummary.nextDueDate)
-                        : 'Por confirmar'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-muted">Interés estimado restante</span>
-                    <span className="tabular font-medium">
-                      {formatCOP(featuredCardSummary.estimatedInterestRemainingCents)}
-                    </span>
-                  </div>
-                  <div className="mt-2">
-                    <div className="flex justify-between text-[11px] text-subtle">
-                      <span>Progreso de pago</span>
-                      <span>{formatPercent(featuredCardSummary.progressPct, 1)}</span>
-                    </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-elevated">
-                      <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${Math.min(100, featuredCardSummary.progressPct)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <EmptyState
-                  icon={CreditCard}
-                  title="Sin tarjeta"
-                  description="Registra compras y pagos de tarjeta para ver su control aquí."
-                  action={
-                    <Button size="sm" variant="secondary" asChild>
-                      <Link to="/tarjeta">Configurar tarjeta</Link>
-                    </Button>
-                  }
-                />
-              )}
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="grid gap-4 xl:grid-cols-3">
-          <Card className="xl:col-span-2">
-            <CardHeader>
-              <CardTitle>Gastos por categoría</CardTitle>
-              <CardDescription>
-                Gastos pagados de las dos quincenas de {period.year}.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {categoryData.length === 0 ? (
-                <EmptyState
-                  icon={ArrowUpRight}
-                  title="Sin gastos pagados este mes"
-                  description="Registra un gasto o cambia el período."
-                  action={
-                    <Button size="sm" onClick={() => openQuickAdd('expense')}>
-                      Registrar gasto
-                    </Button>
-                  }
-                />
-              ) : (
-                <ExpenseCategoryChart data={categoryData} />
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Próximos pagos</CardTitle>
-              <CardDescription>Obligaciones, tarjeta y deudas con fecha.</CardDescription>
-            </CardHeader>
-            <CardContent>
               {upcoming.length === 0 ? (
-                <p className="py-6 text-center text-sm text-subtle">
-                  No hay pagos pendientes con fecha.
-                </p>
+                <EmptyState
+                  icon={CalendarClock}
+                  title="Sin pagos pendientes"
+                  description="Cuando tengas obligaciones o cuotas por pagar aparecerán aquí."
+                />
               ) : (
                 <div className="divide-y divide-border/70">
                   {upcoming.map((item) => (
                     <Link
                       key={item.id}
                       to={item.link}
-                      className="flex items-center gap-2 py-2.5 text-sm transition-colors hover:text-primary"
+                      className="flex items-center gap-3 py-2.5 text-sm transition-colors hover:text-primary"
                     >
                       <span
                         className={cn(
-                          'size-2 shrink-0 rounded-full',
-                          item.kind === 'expense'
-                            ? 'bg-warning'
-                            : item.kind === 'card'
-                              ? 'bg-info'
-                              : 'bg-expense',
+                          'grid size-8 shrink-0 place-items-center rounded-lg text-[10px] font-semibold',
+                          item.kind === 'card'
+                            ? 'bg-info/10 text-info'
+                            : item.kind === 'debt'
+                              ? 'bg-warning/10 text-warning'
+                              : 'bg-elevated text-muted',
                         )}
-                      />
+                      >
+                        {item.kind === 'card' ? (
+                          <CreditCard className="size-3.5" />
+                        ) : item.kind === 'debt' ? (
+                          <HandCoins className="size-3.5" />
+                        ) : (
+                          <CalendarClock className="size-3.5" />
+                        )}
+                      </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate">{item.name}</span>
+                        <span className="block truncate font-medium">{item.name}</span>
                         <span className="text-[11px] text-subtle">
-                          {UPCOMING_KIND_LABELS[item.kind]} · {formatDateShort(item.date)}
+                          {UPCOMING_KIND_LABELS[item.kind]} ·{' '}
+                          {item.date ? formatDateShort(item.date) : 'Fecha por confirmar'}
                         </span>
                       </span>
-                      <span className="tabular text-xs font-medium">
+                      <span className="tabular text-xs font-semibold">
                         {formatCOP(item.amountCents)}
                       </span>
                     </Link>
@@ -599,46 +662,19 @@ export function DashboardPage() {
           </Card>
         </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Acciones rápidas</CardTitle>
-            <CardDescription>Registra sin entrar a cada módulo.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-              <Button variant="secondary" onClick={() => openQuickAdd('income')}>
-                <ArrowDownLeft className="size-4 text-income" />
-                Ingreso
-              </Button>
-              <Button variant="secondary" onClick={() => openQuickAdd('expense')}>
-                <ArrowUpRight className="size-4 text-expense" />
-                Gasto
-              </Button>
-              <Button variant="secondary" onClick={() => openQuickAdd('expense')}>
-                <Zap className="size-4 text-warning" />
-                Gasto rápido
-              </Button>
-              <Button variant="secondary" asChild>
-                <Link to="/tarjeta">
-                  <CreditCard className="size-4 text-info" />
-                  Pagar tarjeta
-                </Link>
-              </Button>
-              <Button variant="secondary" asChild>
-                <Link to="/deudas">
-                  <HandCoins className="size-4 text-expense" />
-                  Deudas
-                </Link>
-              </Button>
-              <Button variant="secondary" asChild>
-                <Link to="/ahorros">
-                  <PiggyBank className="size-4 text-primary" />
-                  Ahorro
-                </Link>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        <p className="pb-1 text-center text-[11px] text-subtle">
+          <Link to="/reservas" className="hover:text-foreground">
+            Administrar reservas
+          </Link>{' '}
+          ·{' '}
+          <Link to="/quincenas" className="hover:text-foreground">
+            Planificar mi quincena
+          </Link>{' '}
+          ·{' '}
+          <Link to="/transferencias" className="hover:text-foreground">
+            Transferencias
+          </Link>
+        </p>
       </div>
     </>
   )

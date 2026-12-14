@@ -226,6 +226,78 @@ try {
   )
   if (deleteRpcMissing) failed = true
 
+  const phase3Checks = [
+    ['tabla reserve_targets', () => client.from('reserve_targets').select('id').limit(1)],
+    ['tabla reserve_allocations', () => client.from('reserve_allocations').select('id').limit(1)],
+    [
+      'columna transactions.is_loan_income',
+      () => client.from('transactions').select('is_loan_income').limit(1),
+    ],
+  ]
+  const missingPhase3 = []
+  for (const [label, run] of phase3Checks) {
+    const result = await run()
+    if (result.error) missingPhase3.push(label)
+  }
+  const incomeSystems = await client
+    .from('categories')
+    .select('system_key')
+    .eq('kind', 'income')
+  if (!incomeSystems.error) {
+    const keys = new Set((incomeSystems.data ?? []).map((row) => row.system_key))
+    if (!keys.has('salary') || !keys.has('other_income') || !keys.has('loan_income')) {
+      missingPhase3.push('categorías de ingreso de fase 3')
+    }
+  }
+  check(
+    'Esquema de fase 3 completo',
+    missingPhase3.length === 0,
+    missingPhase3.length > 0
+      ? `faltan: ${missingPhase3.slice(0, 3).join(', ')}${missingPhase3.length > 3 ? '…' : ''}`
+      : 'reservas, préstamos y categorías disponibles',
+  )
+  if (missingPhase3.length > 0) {
+    failed = true
+    console.log(
+      'AVISO Ejecuta supabase/migrations/20261214120000_phase3_experiencia_reservas.sql en el SQL Editor. Sin ella, reservas, préstamos y borrado seguro de categorías quedan desactivados.',
+    )
+  }
+
+  const loanRpc = await client.rpc('register_loan_income', {
+    p_amount: 0,
+    p_date: null,
+    p_name: null,
+    p_account_id: fakeId,
+    p_origin: null,
+  })
+  const loanRpcMissing = loanRpc.error?.code === 'PGRST202'
+  check(
+    'RPC register_loan_income disponible',
+    !loanRpcMissing,
+    loanRpcMissing
+      ? 'función ausente'
+      : loanRpc.error
+        ? `responde (${sanitize(loanRpc.error.message, secrets)})`
+        : 'responde',
+  )
+  if (loanRpcMissing) failed = true
+
+  const categoryDeleteRpc = await client.rpc('delete_category_safely', {
+    p_category_id: fakeId,
+    p_replacement_id: null,
+  })
+  const categoryDeleteRpcMissing = categoryDeleteRpc.error?.code === 'PGRST202'
+  check(
+    'RPC delete_category_safely disponible',
+    !categoryDeleteRpcMissing,
+    categoryDeleteRpcMissing
+      ? 'función ausente'
+      : categoryDeleteRpc.error
+        ? `responde (${sanitize(categoryDeleteRpc.error.message, secrets)})`
+        : 'responde',
+  )
+  if (categoryDeleteRpcMissing) failed = true
+
   if ((categories.count ?? 0) === 0) {
     failed = true
     console.log(

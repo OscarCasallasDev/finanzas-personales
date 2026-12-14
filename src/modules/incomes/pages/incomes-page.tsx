@@ -25,6 +25,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useToast } from '@/components/ui/toast'
+import { useQuickAdd } from '@/components/layout/app-shell'
 import { useAccounts } from '@/hooks/use-accounts'
 import { useCategories } from '@/hooks/use-categories'
 import { usePeriod } from '@/hooks/use-period'
@@ -65,6 +66,7 @@ function toInput(transaction: Transaction): TransactionInput {
 export function IncomesPage() {
   const { period } = usePeriod()
   const toast = useToast()
+  const { openQuickAdd } = useQuickAdd()
   const transactionsQuery = useTransactions()
   const accountsQuery = useAccounts()
   const categoriesQuery = useCategories()
@@ -97,7 +99,12 @@ export function IncomesPage() {
   }, [transactions, period, statusFilter, categoryFilter, search])
 
   const receivedCents = sumCents(
-    filtered.filter((transaction) => transaction.status === 'settled').map((t) => t.amountCents),
+    filtered
+      .filter((transaction) => transaction.status === 'settled' && !transaction.isLoanIncome)
+      .map((t) => t.amountCents),
+  )
+  const loanCents = sumCents(
+    filtered.filter((transaction) => transaction.isLoanIncome).map((t) => t.amountCents),
   )
   const expectedCents = sumCents(
     filtered.filter((transaction) => transaction.status === 'pending').map((t) => t.amountCents),
@@ -109,7 +116,7 @@ export function IncomesPage() {
 
   const openCreate = () => {
     setEditing(null)
-    setFormOpen(true)
+    openQuickAdd('income')
   }
 
   const openEdit = (transaction: Transaction) => {
@@ -189,6 +196,11 @@ export function IncomesPage() {
             <p className="mt-1 tabular text-xl font-semibold text-income">
               {formatCOP(receivedCents)}
             </p>
+            {loanCents > 0 && (
+              <p className="mt-0.5 text-[11px] text-subtle">
+                Préstamos: {formatCOP(loanCents)} (no cuentan como ingreso ganado)
+              </p>
+            )}
           </Card>
           <Card className="p-4">
             <p className="text-xs uppercase tracking-wide text-subtle">Esperado (filtros)</p>
@@ -299,7 +311,10 @@ export function IncomesPage() {
                     return (
                       <TableRow key={transaction.id}>
                         <TableCell>
-                          <p className="font-medium">{transaction.name}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium">{transaction.name}</p>
+                            {transaction.isLoanIncome && <Badge variant="info">Préstamo</Badge>}
+                          </div>
                           {transaction.description && (
                             <p className="max-w-[260px] truncate text-xs text-subtle">
                               {transaction.description}
@@ -340,25 +355,29 @@ export function IncomesPage() {
                                 <CheckCircle2 className="size-4 text-income" />
                               </Button>
                             )}
-                            <Button
-                              variant="ghost"
-                              size="iconSm"
-                              onClick={() => openEdit(transaction)}
-                              aria-label="Editar ingreso"
-                              title="Editar"
-                            >
-                              <Pencil className="size-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="iconSm"
-                              onClick={() => setDeleting(transaction)}
-                              aria-label="Eliminar ingreso"
-                              title="Eliminar"
-                              className="text-expense hover:bg-expense/10"
-                            >
-                              <Trash2 className="size-4" />
-                            </Button>
+                            {!transaction.isLoanIncome && (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="iconSm"
+                                  onClick={() => openEdit(transaction)}
+                                  aria-label="Editar ingreso"
+                                  title="Editar"
+                                >
+                                  <Pencil className="size-4" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="iconSm"
+                                  onClick={() => setDeleting(transaction)}
+                                  aria-label="Eliminar ingreso"
+                                  title="Eliminar"
+                                  className="text-expense hover:bg-expense/10"
+                                >
+                                  <Trash2 className="size-4" />
+                                </Button>
+                              </>
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -377,7 +396,10 @@ export function IncomesPage() {
                   <Card key={transaction.id} className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{transaction.name}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-sm font-medium">{transaction.name}</p>
+                          {transaction.isLoanIncome && <Badge variant="info">Préstamo</Badge>}
+                        </div>
                         <p className="mt-0.5 text-xs text-subtle">
                           {category?.name ?? 'Sin categoría'} ·{' '}
                           {accountMap.get(transaction.accountId)?.name ?? '—'}
@@ -407,18 +429,22 @@ export function IncomesPage() {
                           Recibido
                         </Button>
                       )}
-                      <Button variant="ghost" size="iconSm" onClick={() => openEdit(transaction)} aria-label="Editar ingreso">
-                        <Pencil className="size-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="iconSm"
-                        onClick={() => setDeleting(transaction)}
-                        aria-label="Eliminar ingreso"
-                        className="text-expense hover:bg-expense/10"
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
+                      {!transaction.isLoanIncome && (
+                        <>
+                          <Button variant="ghost" size="iconSm" onClick={() => openEdit(transaction)} aria-label="Editar ingreso">
+                            <Pencil className="size-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="iconSm"
+                            onClick={() => setDeleting(transaction)}
+                            aria-label="Eliminar ingreso"
+                            className="text-expense hover:bg-expense/10"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </Card>
                 )

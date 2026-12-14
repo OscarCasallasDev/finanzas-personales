@@ -150,6 +150,7 @@ export function netWorth(
 
 export type SettledSummary = {
   incomeCents: number
+  loanIncomeCents: number
   pendingIncomeCents: number
   expenseCents: number
   pendingExpenseCents: number
@@ -159,6 +160,7 @@ export type SettledSummary = {
 
 export function summarizeTransactions(transactions: readonly Transaction[]): SettledSummary {
   let incomeCents = 0
+  let loanIncomeCents = 0
   let pendingIncomeCents = 0
   let expenseCents = 0
   let pendingExpenseCents = 0
@@ -167,7 +169,8 @@ export function summarizeTransactions(transactions: readonly Transaction[]): Set
   for (const transaction of transactions) {
     const settled = transaction.status === 'settled'
     if (transaction.type === 'income') {
-      if (settled) incomeCents += transaction.amountCents
+      if (settled && transaction.isLoanIncome) loanIncomeCents += transaction.amountCents
+      else if (settled) incomeCents += transaction.amountCents
       else pendingIncomeCents += transaction.amountCents
     } else if (transaction.type === 'expense') {
       if (settled) expenseCents += transaction.amountCents
@@ -179,6 +182,7 @@ export function summarizeTransactions(transactions: readonly Transaction[]): Set
 
   return {
     incomeCents,
+    loanIncomeCents,
     pendingIncomeCents,
     expenseCents,
     pendingExpenseCents,
@@ -267,7 +271,10 @@ export function categoryBreakdown(
   kind: 'income' | 'expense',
 ): CategoryTotal[] {
   const relevant = transactions.filter(
-    (transaction) => transaction.type === kind && transaction.status === 'settled',
+    (transaction) =>
+      transaction.type === kind &&
+      transaction.status === 'settled' &&
+      !(kind === 'income' && transaction.isLoanIncome),
   )
   const total = sumCents(relevant.map((transaction) => transaction.amountCents))
   const categoryMap = new Map(categories.map((category) => [category.id, category]))

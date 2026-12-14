@@ -14,7 +14,11 @@ import {
   Smartphone,
   Tags,
   Target,
+  Trash2,
+  Wallet,
+  Repeat,
 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { PageHeader } from '@/components/shared/page-header'
 import { SeedInitialDataCard } from '@/components/shared/seed-initial-data'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
@@ -37,6 +41,9 @@ import { useTransactions } from '@/hooks/use-transactions'
 import { useAccounts } from '@/hooks/use-accounts'
 import { DistributionSettingsDialog } from '@/modules/budgets/components/distribution-settings-dialog'
 import { CategoryDialog } from '../components/category-dialog'
+import { CategoryDeleteDialog } from '../components/category-delete-dialog'
+import { getIncomeFormCategories } from '@/lib/categories'
+import { usePhase3Ready } from '@/hooks/use-reserves'
 import { BUCKET_LABELS } from '@/lib/labels'
 import { buildCsv, type CsvColumn } from '@/lib/csv'
 import { todayISO } from '@/lib/dates'
@@ -53,11 +60,13 @@ export function SettingsPage() {
   const accountsQuery = useAccounts()
   const settingsQuery = useBudgetSettings()
   const setActiveMutation = useSetCategoryActive()
+  const phase3Ready = usePhase3Ready()
 
   const [tab, setTab] = useState<'expense' | 'income'>('expense')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
   const [archivingCategory, setArchivingCategory] = useState<Category | null>(null)
+  const [deletingCategory, setDeletingCategory] = useState<Category | null>(null)
   const [distributionOpen, setDistributionOpen] = useState(false)
   const [exporting, setExporting] = useState<'json' | 'csv' | null>(null)
 
@@ -163,7 +172,10 @@ export function SettingsPage() {
   }
 
   const renderCategoryList = (kind: 'expense' | 'income') => {
-    const items = categories.filter((category) => category.kind === kind)
+    const items =
+      kind === 'income'
+        ? getIncomeFormCategories(categories)
+        : categories.filter((category) => category.kind === 'expense')
     if (items.length === 0) {
       return (
         <p className="py-8 text-center text-sm text-subtle">
@@ -176,10 +188,11 @@ export function SettingsPage() {
       <div className="divide-y divide-border/70">
         {items.map((category) => {
           const usage = usageByCategory.get(category.id) ?? 0
-          const isLastActive =
-            category.isActive && activeCountByKind[category.kind] <= 1
-          const isProtected = category.systemKey === 'debt_payment'
-          const archiveDisabled = isProtected || isLastActive
+          const isIncome = kind === 'income'
+          const isSystem = Boolean(category.systemKey)
+          const isLastActive = category.isActive && activeCountByKind[category.kind] <= 1
+          const archiveDisabled = isSystem || isLastActive
+          const deleteDisabled = isLastActive || !phase3Ready
           return (
             <div key={category.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 items-center gap-3">
@@ -187,9 +200,10 @@ export function SettingsPage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <p className="truncate text-sm font-medium">{category.name}</p>
-                    {category.isDefault && <Badge variant="muted">Inicial</Badge>}
+                    {isIncome && <Badge variant="outline">Fija</Badge>}
+                    {!isIncome && category.isDefault && <Badge variant="muted">Inicial</Badge>}
                     {!category.isActive && <Badge variant="muted">Archivada</Badge>}
-                    {isProtected && <Badge variant="outline">Sistema</Badge>}
+                    {!isIncome && isSystem && <Badge variant="outline">Sistema</Badge>}
                   </div>
                   <p className="text-[11px] text-subtle">
                     {category.kind === 'expense' && category.bucket
@@ -199,42 +213,61 @@ export function SettingsPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center justify-end gap-0.5">
-                <Button
-                  variant="ghost"
-                  size="iconSm"
-                  aria-label="Editar categoría"
-                  title="Editar"
-                  onClick={() => {
-                    setEditingCategory(category)
-                    setDialogOpen(true)
-                  }}
-                >
-                  <Pencil className="size-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="iconSm"
-                  aria-label={category.isActive ? 'Archivar categoría' : 'Reactivar categoría'}
-                  title={
-                    category.isActive
-                      ? isProtected
-                        ? 'Categoría del sistema: no se puede archivar'
-                        : isLastActive
-                          ? 'Debe quedar al menos una categoría activa de este tipo'
-                          : 'Archivar'
-                      : 'Reactivar'
-                  }
-                  disabled={category.isActive && archiveDisabled}
-                  onClick={() => toggleArchiveButton(category)}
-                >
-                  {category.isActive ? (
-                    <Archive className="size-4" />
-                  ) : (
-                    <ArchiveRestore className="size-4" />
+              {!isIncome && (
+                <div className="flex items-center justify-end gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="iconSm"
+                    aria-label="Editar categoría"
+                    title="Editar"
+                    onClick={() => {
+                      setEditingCategory(category)
+                      setDialogOpen(true)
+                    }}
+                  >
+                    <Pencil className="size-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="iconSm"
+                    aria-label={category.isActive ? 'Archivar categoría' : 'Reactivar categoría'}
+                    title={
+                      category.isActive
+                        ? isSystem
+                          ? 'Categoría del sistema: no se puede archivar'
+                          : isLastActive
+                            ? 'Debe quedar al menos una categoría activa de este tipo'
+                            : 'Archivar'
+                        : 'Reactivar'
+                    }
+                    disabled={category.isActive && archiveDisabled}
+                    onClick={() => toggleArchiveButton(category)}
+                  >
+                    {category.isActive ? (
+                      <Archive className="size-4" />
+                    ) : (
+                      <ArchiveRestore className="size-4" />
+                    )}
+                  </Button>
+                  {!isSystem && phase3Ready && (
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      aria-label="Eliminar categoría"
+                      title={
+                        isLastActive
+                          ? 'Debe quedar al menos una categoría activa de gasto'
+                          : 'Eliminar'
+                      }
+                      className="text-expense hover:bg-expense/10"
+                      disabled={deleteDisabled}
+                      onClick={() => setDeletingCategory(category)}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
                   )}
-                </Button>
-              </div>
+                </div>
+              )}
             </div>
           )
         })}
@@ -246,7 +279,7 @@ export function SettingsPage() {
     <>
       <PageHeader
         title="Configuración"
-        description="Administra categorías, la distribución de referencia, respaldos y tu identidad anónima."
+        description="Cuentas, categorías, respaldos y preferencias."
       />
 
       <div className="mb-4">
@@ -262,13 +295,15 @@ export function SettingsPage() {
                 Categorías
               </CardTitle>
               <CardDescription>
-                Archivar conserva la integridad de los movimientos históricos.
+                Gastos: crea, edita, archiva o elimina. Ingresos: solo Salario y Otros ingresos.
               </CardDescription>
             </div>
-            <Button size="sm" onClick={openCreate}>
-              <Plus className="size-3.5" />
-              Nueva categoría
-            </Button>
+            {tab === 'expense' && (
+              <Button size="sm" onClick={openCreate}>
+                <Plus className="size-3.5" />
+                Nueva categoría
+              </Button>
+            )}
           </CardHeader>
           <CardContent>
             {categoriesQuery.isError ? (
@@ -284,7 +319,7 @@ export function SettingsPage() {
                     Gastos ({categories.filter((category) => category.kind === 'expense').length})
                   </TabsTrigger>
                   <TabsTrigger value="income">
-                    Ingresos ({categories.filter((category) => category.kind === 'income').length})
+                    Ingresos ({getIncomeFormCategories(categories).length})
                   </TabsTrigger>
                 </TabsList>
                 <TabsContent value="expense">{renderCategoryList('expense')}</TabsContent>
@@ -295,6 +330,39 @@ export function SettingsPage() {
         </Card>
 
         <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Administrar</CardTitle>
+              <CardDescription>Accesos y preferencias regionales.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-1">
+                <Button variant="secondary" size="sm" className="justify-start" asChild>
+                  <Link to="/cuentas">
+                    <Wallet className="size-3.5" />
+                    Cuentas
+                  </Link>
+                </Button>
+                <Button variant="secondary" size="sm" className="justify-start" asChild>
+                  <Link to="/gastos-fijos">
+                    <Repeat className="size-3.5" />
+                    Gastos fijos
+                  </Link>
+                </Button>
+                <Button variant="secondary" size="sm" className="justify-start" asChild>
+                  <Link to="/reservas">
+                    <Target className="size-3.5" />
+                    Reservas
+                  </Link>
+                </Button>
+              </div>
+              <p className="rounded-xl border border-border bg-surface/50 p-3 text-[11px] leading-relaxed text-subtle">
+                Moneda: COP · Formato: $ 500.000 · Fechas: 15 dic 2026 · Zona horaria:
+                America/Bogota.
+              </p>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -470,6 +538,13 @@ export function SettingsPage() {
       <DistributionSettingsDialog
         open={distributionOpen}
         onOpenChange={setDistributionOpen}
+      />
+
+      <CategoryDeleteDialog
+        open={deletingCategory !== null}
+        onOpenChange={(open) => !open && setDeletingCategory(null)}
+        category={deletingCategory}
+        categories={categories}
       />
 
       <ConfirmDialog

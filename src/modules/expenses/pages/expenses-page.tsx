@@ -32,13 +32,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/toast'
 import { useQuickAdd } from '@/components/layout/app-shell'
 import { useAccounts } from '@/hooks/use-accounts'
 import { useCategories } from '@/hooks/use-categories'
 import { usePeriod } from '@/hooks/use-period'
-import { useRecurringExpenses } from '@/hooks/use-recurring'
 import {
   useDeleteTransaction,
   useTransactions,
@@ -55,7 +53,6 @@ import { toErrorMessage } from '@/lib/utils'
 import type { Transaction } from '@/types/domain'
 import type { TransactionInput } from '@/services/transactions.service'
 import { TransactionFormDialog } from '@/modules/transactions/components/transaction-form-dialog'
-import { FixedExpensesTab } from '../components/fixed-expenses-tab'
 
 type StatusFilter = 'all' | 'settled' | 'pending'
 
@@ -85,11 +82,9 @@ export function ExpensesPage() {
   const transactionsQuery = useTransactions()
   const accountsQuery = useAccounts()
   const categoriesQuery = useCategories()
-  const recurringQuery = useRecurringExpenses()
   const updateMutation = useUpdateTransaction()
   const deleteMutation = useDeleteTransaction()
 
-  const [tab, setTab] = useState('variables')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [categoryFilter, setCategoryFilter] = useState('all')
@@ -100,7 +95,6 @@ export function ExpensesPage() {
   const transactions = transactionsQuery.data ?? []
   const accounts = accountsQuery.data ?? []
   const categories = categoriesQuery.data ?? []
-  const recurringExpenses = recurringQuery.data ?? []
   const accountMap = new Map(accounts.map((account) => [account.id, account]))
   const categoryMap = new Map(categories.map((category) => [category.id, category]))
 
@@ -125,18 +119,8 @@ export function ExpensesPage() {
     filtered.filter((transaction) => transaction.status === 'pending').map((t) => t.amountCents),
   )
 
-  const loading =
-    transactionsQuery.isPending ||
-    accountsQuery.isPending ||
-    categoriesQuery.isPending ||
-    recurringQuery.isPending
-  const error =
-    transactionsQuery.error ?? accountsQuery.error ?? categoriesQuery.error ?? recurringQuery.error
-
-  const openCreate = () => {
-    setEditing(null)
-    setFormOpen(true)
-  }
+  const loading = transactionsQuery.isPending || accountsQuery.isPending || categoriesQuery.isPending
+  const error = transactionsQuery.error ?? accountsQuery.error ?? categoriesQuery.error
 
   const openEdit = (transaction: Transaction) => {
     setEditing(transaction)
@@ -164,7 +148,7 @@ export function ExpensesPage() {
   if (loading) {
     return (
       <>
-        <PageHeader title="Gastos" description="Controla tus gastos fijos y variables." />
+        <PageHeader title="Gastos" description="Tus gastos del día a día." />
         <LoadingBlock />
       </>
     )
@@ -173,14 +157,13 @@ export function ExpensesPage() {
   if (error) {
     return (
       <>
-        <PageHeader title="Gastos" description="Controla tus gastos fijos y variables." />
+        <PageHeader title="Gastos" description="Tus gastos del día a día." />
         <ErrorState
           message={toErrorMessage(error)}
           onRetry={() => {
             void transactionsQuery.refetch()
             void accountsQuery.refetch()
             void categoriesQuery.refetch()
-            void recurringQuery.refetch()
           }}
         />
       </>
@@ -194,15 +177,11 @@ export function ExpensesPage() {
     <>
       <PageHeader
         title="Gastos"
-        description="Gastos variables del día a día y obligaciones fijas recurrentes. Los pendientes no afectan tu saldo hasta pagarlos."
+        description="Registra lo que gastas. Los gastos fijos están en Planificación."
         actions={
           <>
             <PeriodSelector />
-            <Button variant="secondary" onClick={() => openQuickAdd('expense')}>
-              <Zap className="size-4" />
-              Registro rápido
-            </Button>
-            <Button onClick={openCreate}>
+            <Button onClick={() => openQuickAdd('expense')}>
               <Plus className="size-4" />
               Nuevo gasto
             </Button>
@@ -210,13 +189,6 @@ export function ExpensesPage() {
         }
       />
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="variables">Variables</TabsTrigger>
-          <TabsTrigger value="fixed">Fijos y recurrentes</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="variables">
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-3">
               <Card className="p-4">
@@ -472,17 +444,6 @@ export function ExpensesPage() {
               </>
             )}
           </div>
-        </TabsContent>
-
-        <TabsContent value="fixed">
-          <FixedExpensesTab
-            transactions={transactions}
-            accounts={accounts}
-            categories={categories}
-            recurringExpenses={recurringExpenses}
-          />
-        </TabsContent>
-      </Tabs>
 
       <TransactionFormDialog
         open={formOpen}

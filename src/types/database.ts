@@ -12,6 +12,7 @@ export type GoalStatus = 'active' | 'completed' | 'cancelled'
 export type PayPeriod = 'mid' | 'end'
 export type IncomeDayRule = 'day_15' | 'last_day'
 export type DebtPriority = 'low' | 'normal' | 'high' | 'urgent'
+export type ReserveKind = 'card' | 'debt' | 'other'
 
 export type ProfileRow = {
   id: string
@@ -132,6 +133,7 @@ export type TransactionRow = {
   due_date: string | null
   expected_amount: number | null
   paid_date: string | null
+  is_loan_income: boolean
   created_at: string
   updated_at: string
 }
@@ -155,6 +157,7 @@ export type TransactionInsert = {
   due_date?: string | null
   expected_amount?: number | string | null
   paid_date?: string | null
+  is_loan_income?: boolean
 }
 
 export type BudgetRow = {
@@ -463,6 +466,50 @@ export type RecurringExpensePriceHistoryRow = {
   changed_at: string
 }
 
+export type ReserveTargetRow = {
+  id: string
+  user_id: string
+  name: string
+  target_amount: number
+  due_date: string | null
+  kind: ReserveKind
+  linked_id: string | null
+  notes: string | null
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type ReserveTargetInsert = {
+  user_id?: string
+  name: string
+  target_amount: number | string
+  due_date?: string | null
+  kind?: ReserveKind
+  linked_id?: string | null
+  notes?: string | null
+  is_active?: boolean
+}
+
+export type ReserveAllocationRow = {
+  id: string
+  user_id: string
+  target_id: string
+  period_month: string
+  period: PayPeriod
+  amount: number
+  created_at: string
+  updated_at: string
+}
+
+export type ReserveAllocationInsert = {
+  user_id?: string
+  target_id: string
+  period_month: string
+  period: PayPeriod
+  amount: number | string
+}
+
 type EmptyRelationships = []
 
 type CreateTransferArgs = {
@@ -645,6 +692,18 @@ export type Database = {
         Update: { note?: never }
         Relationships: EmptyRelationships
       }
+      reserve_targets: {
+        Row: ReserveTargetRow
+        Insert: ReserveTargetInsert
+        Update: Partial<ReserveTargetInsert>
+        Relationships: EmptyRelationships
+      }
+      reserve_allocations: {
+        Row: ReserveAllocationRow
+        Insert: ReserveAllocationInsert
+        Update: Partial<ReserveAllocationInsert>
+        Relationships: EmptyRelationships
+      }
     }
     Views: Record<string, never>
     Functions: {
@@ -678,6 +737,20 @@ export type Database = {
         Args: Record<string, never>
         Returns: number
       }
+      register_loan_income: {
+        Args: {
+          p_amount: number | string
+          p_date?: string | null
+          p_name?: string | null
+          p_account_id: string
+          p_origin: string
+        }
+        Returns: string
+      }
+      delete_category_safely: {
+        Args: { p_category_id: string; p_replacement_id?: string | null }
+        Returns: undefined
+      }
     }
     Enums: {
       account_type: AccountType
@@ -691,6 +764,7 @@ export type Database = {
       pay_period: PayPeriod
       income_day_rule: IncomeDayRule
       debt_priority: DebtPriority
+      reserve_kind: ReserveKind
     }
     CompositeTypes: Record<string, never>
   }

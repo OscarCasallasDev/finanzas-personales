@@ -36,6 +36,7 @@ async function count(sql) {
 const userA = '11111111-1111-4111-8111-111111111111'
 const userB = '22222222-2222-4222-8222-222222222222'
 const userC = '33333333-3333-4333-8333-333333333333'
+const userD = '44444444-4444-4444-8444-444444444444'
 
 try {
   await db.exec(`
@@ -68,14 +69,14 @@ try {
     select count(*) from pg_tables
     where schemaname = 'public' and rowsecurity = true
   `)
-  if (tables !== 20) throw new Error(`Se esperaban 20 tablas con RLS y hay ${tables}`)
-  ok('RLS en 20 tablas')
+  if (tables !== 22) throw new Error(`Se esperaban 22 tablas con RLS y hay ${tables}`)
+  ok('RLS en 22 tablas')
 
   const policies = await count(`select count(*) from pg_policies where schemaname = 'public'`)
-  if (policies !== 80) throw new Error(`Se esperaban 80 políticas y hay ${policies}`)
-  ok('80 políticas RLS')
+  if (policies !== 88) throw new Error(`Se esperaban 88 políticas y hay ${policies}`)
+  ok('88 políticas RLS')
 
-  await db.exec(`insert into auth.users(id) values ('${userA}'), ('${userB}'), ('${userC}');`)
+  await db.exec(`insert into auth.users(id) values ('${userA}'), ('${userB}'), ('${userC}'), ('${userD}');`)
   const seededCategories = await count(
     `select count(*) from public.categories where user_id = '${userA}'`,
   )
@@ -464,6 +465,149 @@ try {
     throw new Error('RLS de fase 2 filtró mal')
   }
   ok('RLS de tarjeta y quincenas por identidad')
+
+  // -------------------------------------------------------------------
+  // Fase 3: categorías de ingreso, préstamos, reservas y borrado seguro
+  // -------------------------------------------------------------------
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userD}', false); set role authenticated;`)
+
+  const incomeCategories = await db.query(
+    `select name, system_key from public.categories where kind = 'income' order by name`,
+  )
+  const incomeKeys = incomeCategories.rows.map((row) => row.system_key).filter(Boolean).sort()
+  if (incomeCategories.rows.length !== 3 || incomeKeys.join(',') !== 'loan_income,other_income,salary') {
+    throw new Error(`categorías de ingreso inesperadas: ${incomeCategories.rows.map((r) => r.name).join(', ')}`)
+  }
+  ok('solo Salario, Otros ingresos y Préstamo recibido', '3 categorías de ingreso')
+
+  const accountD = (await db.query(`select id from public.accounts limit 1`)).rows[0].id
+  const loanResult = await db.query(
+    `select public.register_loan_income(100000, '2026-12-13', 'Préstamo de Ana', $1, 'Ana') as id`,
+    [accountD],
+  )
+  const loanTxId = loanResult.rows[0].id
+  const loanTx = (await db.query(
+    `select t.is_loan_income, c.system_key, t.amount from public.transactions t
+       join public.categories c on c.id = t.category_id where t.id = $1`,
+    [loanTxId],
+  )).rows[0]
+  if (!loanTx || loanTx.is_loan_income !== true || loanTx.system_key !== 'loan_income') {
+    throw new Error('el préstamo no quedó marcado como ingreso de préstamo')
+  }
+  const loanDebt = (await db.query(
+    `select name, creditor, initial_amount from public.debts limit 1`,
+  )).rows[0]
+  if (!loanDebt || loanDebt.creditor !== 'Ana' || Number(loanDebt.initial_amount) !== 100000) {
+    throw new Error('el préstamo no creó la deuda asociada')
+  }
+  ok('préstamo recibido con deuda asociada', '100000 / Ana')
+
+  const target = (await db.query(
+    `insert into public.reserve_targets (name, target_amount, due_date, kind)
+     values ('Pago futuro', 200000, '2027-01-15', 'other') returning id`,
+  )).rows[0].id
+  await db.query(
+    `insert into public.reserve_allocations (target_id, period_month, period, amount)
+     values ($1, '2026-12-01', 'mid', 100000), ($1, '2026-12-01', 'end', 100000)`,
+    [target],
+  )
+  const reserved = await count(
+    `select coalesce(sum(amount), 0) from public.reserve_allocations where target_id = '${target}'`,
+  )
+  if (reserved !== 200000) throw new Error(`reservado: ${reserved}`)
+  await expectError('reserva por encima del objetivo', async () => {
+    await db.query(
+      `insert into public.reserve_allocations (target_id, period_month, period, amount)
+       values ($1, '2027-01-01', 'mid', 1000)`,
+      [target],
+    )
+  })
+  await expectError('reducir objetivo por debajo de lo reservado', async () => {
+    await db.query(`update public.reserve_targets set target_amount = 150000 where id = $1`, [target])
+  })
+  await expectError('aumentar una reserva por encima del objetivo', async () => {
+    await db.query(
+      `update public.reserve_allocations set amount = 120000
+       where target_id = $1 and period_month = '2026-12-01' and period = 'mid'`,
+      [target],
+    )
+  })
+  ok('reservas entre quincenas sin duplicados', '2 asignaciones = 200000')
+
+  const oldCategory = (await db.query(
+    `insert into public.categories (name, kind, bucket, color) values ('Temporal', 'expense', 'wants', '#94a3b8') returning id`,
+  )).rows[0].id
+  const replacement = (await db.query(
+    `select id from public.categories where kind = 'expense' and name = 'Otros' limit 1`,
+  )).rows[0].id
+  const protectedCategory = (await db.query(
+    `select id from public.categories where system_key = 'card_payment' limit 1`,
+  )).rows[0].id
+  await db.query(
+    `insert into public.transactions (type, status, name, amount, date, account_id, category_id, expense_kind)
+     values ('expense', 'settled', 'Gasto temporal', 1000, '2026-12-10', $1, $2, 'variable')`,
+    [accountD, oldCategory],
+  )
+  const replacementBudget = (await db.query(
+    `insert into public.budgets (year, month, category_id, amount) values (2026, 12, $1, 100000) returning id`,
+    [replacement],
+  )).rows[0].id
+  const oldBudget = (await db.query(
+    `insert into public.budgets (year, month, category_id, amount) values (2026, 12, $1, 50000) returning id`,
+    [oldCategory],
+  )).rows[0].id
+  await db.query(
+    `insert into public.budget_allocations (budget_id, period, amount)
+     values ($1, 'mid', 40000), ($2, 'mid', 10000), ($2, 'end', 20000)`,
+    [replacementBudget, oldBudget],
+  )
+  await db.query(
+    `insert into public.recurring_expenses (name, expected_amount, category_id, account_id, start_date)
+     values ('Recurrente temporal', 5000, $1, $2, '2027-01-01')`,
+    [oldCategory, accountD],
+  )
+  await expectError('eliminar categoría en uso sin reemplazo', async () => {
+    await db.query(`select public.delete_category_safely($1, null)`, [oldCategory])
+  })
+  await db.query(`select public.delete_category_safely($1, $2)`, [oldCategory, replacement])
+
+  const movedTx = await count(
+    `select count(*) from public.transactions where category_id = '${replacement}' and name = 'Gasto temporal'`,
+  )
+  const movedRecurring = await count(
+    `select count(*) from public.recurring_expenses where category_id = '${replacement}'`,
+  )
+  const mergedBudget = Number((await db.query(
+    `select amount from public.budgets where id = '${replacementBudget}'`,
+  )).rows[0].amount)
+  const mergedMid = Number((await db.query(
+    `select amount from public.budget_allocations where budget_id = '${replacementBudget}' and period = 'mid'`,
+  )).rows[0].amount)
+  const mergedEnd = Number((await db.query(
+    `select amount from public.budget_allocations where budget_id = '${replacementBudget}' and period = 'end'`,
+  )).rows[0].amount)
+  const oldCategoryLeft = await count(`select count(*) from public.categories where id = '${oldCategory}'`)
+  if (movedTx !== 1 || movedRecurring !== 1 || mergedBudget !== 150000 || mergedMid !== 50000 || mergedEnd !== 20000 || oldCategoryLeft !== 0) {
+    throw new Error('la reasignación de categoría no conservó los registros')
+  }
+  ok('eliminar categoría reasignando movimientos, recurrentes y presupuestos', 'histórico conservado')
+
+  await expectError('eliminar categoría protegida', async () => {
+    await db.query(`select public.delete_category_safely($1, null)`, [protectedCategory])
+  })
+  const unusedCategory = (await db.query(
+    `insert into public.categories (name, kind, bucket, color) values ('Sin uso', 'expense', 'wants', '#94a3b8') returning id`,
+  )).rows[0].id
+  await db.query(`select public.delete_category_safely($1, null)`, [unusedCategory])
+  const unusedLeft = await count(`select count(*) from public.categories where id = '${unusedCategory}'`)
+  if (unusedLeft !== 0) throw new Error('la categoría sin uso no se eliminó')
+  ok('eliminar categoría sin registros', 'definitivo')
+
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userB}', false); set role authenticated;`)
+  const bReserves = await count(`select count(*) from public.reserve_targets`)
+  const bLoanIncome = await count(`select count(*) from public.transactions where is_loan_income`)
+  if (bReserves !== 0 || bLoanIncome !== 0) throw new Error('RLS de fase 3 filtró mal')
+  ok('RLS de reservas y préstamos por identidad')
 } catch (error) {
   console.error('ERROR FATAL:', error.message)
   results.push({ name: 'ejecución', pass: false, detail: error.message })

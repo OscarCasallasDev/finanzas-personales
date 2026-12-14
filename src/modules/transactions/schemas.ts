@@ -30,3 +30,35 @@ export const transferFormSchema = z
   })
 
 export type TransferFormValues = z.infer<typeof transferFormSchema>
+
+export const quickExpenseSchema = z.object({
+  name: nameSchema,
+  amount: amountInputSchema,
+  date: isoDateSchema,
+  categoryId: z.string().min(1, 'Selecciona una categoría'),
+  accountId: z.string().min(1, 'Selecciona una cuenta'),
+})
+
+export type QuickExpenseFormValues = z.infer<typeof quickExpenseSchema>
+
+export const quickIncomeSchema = z
+  .object({
+    name: nameSchema,
+    amount: amountInputSchema,
+    date: isoDateSchema,
+    accountId: z.string().min(1, 'Selecciona una cuenta'),
+    incomeKind: z.enum(['salary', 'other']),
+    origin: z.string().max(160).optional(),
+    isLoan: z.boolean(),
+  })
+  .superRefine((values, context) => {
+    if (values.incomeKind === 'other' && !values.origin?.trim()) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Indica de dónde viene este dinero',
+        path: ['origin'],
+      })
+    }
+  })
+
+export type QuickIncomeFormValues = z.infer<typeof quickIncomeSchema>

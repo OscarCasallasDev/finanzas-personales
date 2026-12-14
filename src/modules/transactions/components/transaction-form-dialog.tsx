@@ -18,6 +18,7 @@ import { useCreateTransaction, useUpdateTransaction } from '@/hooks/use-transact
 import { todayISO } from '@/lib/dates'
 import { formatCentsForInput, parseAmountInput } from '@/lib/money'
 import { resolvePayPeriod } from '@/domain/pay-periods'
+import { getIncomeFormCategories } from '@/lib/categories'
 import { toErrorMessage } from '@/lib/utils'
 import type { Account, Category, Transaction } from '@/types/domain'
 import type { TransactionInput } from '@/services/transactions.service'
@@ -94,17 +95,18 @@ export function TransactionFormDialog({
   const createMutation = useCreateTransaction()
   const updateMutation = useUpdateTransaction()
   const isPending = createMutation.isPending || updateMutation.isPending
+  const formCategories = type === 'income' ? getIncomeFormCategories(categories) : categories
 
   const form = useForm<TransactionFormValues>({
     resolver: zodResolver(transactionFormSchema),
-    defaultValues: buildDefaults(type, categories, accounts, transaction, defaultExpenseKind),
+    defaultValues: buildDefaults(type, formCategories, accounts, transaction, defaultExpenseKind),
   })
 
-  const dataRef = useRef({ categories, accounts })
-  dataRef.current = { categories, accounts }
+  const dataRef = useRef({ categories: formCategories, accounts })
+  dataRef.current = { categories: formCategories, accounts }
   const initialRef = useRef(initialValues)
   initialRef.current = initialValues
-  const dataReady = categories.length > 0 && accounts.length > 0
+  const dataReady = formCategories.length > 0 && accounts.length > 0
 
   useEffect(() => {
     if (!open) return
@@ -185,7 +187,7 @@ export function TransactionFormDialog({
           <TransactionFields
             form={form}
             type={type}
-            categories={categories}
+            categories={formCategories}
             accounts={accounts}
             includeInactiveOptions={Boolean(transaction)}
             lockDate={Boolean(transaction?.recurringExpenseId)}

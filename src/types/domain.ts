@@ -8,6 +8,7 @@ import type {
   IncomeDayRule,
   PayPeriod,
   RecurrenceFrequency,
+  ReserveKind,
   TransactionStatus,
   TransactionType,
 } from '@/types/database'
@@ -22,6 +23,7 @@ export type {
   IncomeDayRule,
   PayPeriod,
   RecurrenceFrequency,
+  ReserveKind,
   TransactionStatus,
   TransactionType,
 } from '@/types/database'
@@ -75,6 +77,7 @@ export type Transaction = {
   dueDate: ISODate | null
   expectedAmountCents: number | null
   paidDate: ISODate | null
+  isLoanIncome: boolean
   createdAt: string
 }
 
@@ -255,6 +258,43 @@ export type RecurringExpensePriceChange = {
   changedAt: string
 }
 
+export type ReserveTarget = {
+  id: string
+  name: string
+  targetAmountCents: number
+  dueDate: ISODate | null
+  kind: ReserveKind
+  linkedId: string | null
+  notes: string | null
+  isActive: boolean
+}
+
+export type ReserveAllocation = {
+  id: string
+  targetId: string
+  periodMonth: ISODate
+  period: PayPeriod
+  amountCents: number
+}
+
+export type ReserveProgress = {
+  target: ReserveTarget
+  reservedCents: number
+  remainingCents: number
+  progressPct: number
+  allocations: ReserveAllocation[]
+}
+
+export type GlobalAvailability = {
+  realBalanceCents: number
+  pendingObligationsCents: number
+  savingsCents: number
+  reserveTargetsCents: number
+  cardFallbackCents: number
+  reservedCents: number
+  availableCents: number
+}
+
 export type PayPeriodRef = {
   year: number
   /** Mes ancla: el mes del pago (día 15 o último día). */
@@ -268,9 +308,12 @@ export type PayPeriodSummary = {
   ref: PayPeriodRef
   expectedIncomeCents: number
   incomeReceivedCents: number
+  loanIncomeCents: number
+  totalReceivedCents: number
   pendingIncomeCents: number
   expensePaidCents: number
   pendingObligationsCents: number
+  reserveAllocationsCents: number
   savingsCents: number
   plannedSavingsCents: number
   cardReserveCents: number
@@ -411,6 +454,7 @@ export type ReferenceRow = {
 
 export type PeriodSummary = {
   incomeCents: number
+  loanIncomeCents: number
   pendingIncomeCents: number
   expenseCents: number
   pendingExpenseCents: number

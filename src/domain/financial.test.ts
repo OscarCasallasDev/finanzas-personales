@@ -92,6 +92,7 @@ function makeTransaction(
     dueDate: null,
     expectedAmountCents: null,
     paidDate: null,
+    isLoanIncome: false,
     createdAt: '2027-01-01T12:00:00.000Z',
     ...overrides,
   }
@@ -226,8 +227,7 @@ describe('Registro de ingresos y gastos', () => {
     expect(totals.balanceCents).toBe(COP(800_000))
   })
 
-  it('clasifica gastos fijos, variables y de deuda, separando pendientes', () => {
-    const transactions = [
+  it('clasifica gastos fijos, variables y de deuda, separando pendientes', () => {    const transactions = [
       makeTransaction({
         type: 'expense',
         amountCents: COP(100_000),

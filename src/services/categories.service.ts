@@ -1,7 +1,7 @@
 import { requireSupabase } from '@/lib/supabase'
 import type { BudgetBucket, CategoryInsert, CategoryKind } from '@/types/database'
 import type { Category } from '@/types/domain'
-import { requireData, unwrap } from './base'
+import { requireData, throwDb, unwrap } from './base'
 import { toCategory } from './mappers'
 
 export type CategoryInput = {
@@ -56,4 +56,43 @@ export async function updateCategory(
 
 export async function setCategoryActive(id: string, isActive: boolean): Promise<Category> {
   return updateCategory(id, { isActive })
+}
+
+export type CategoryUsage = {
+  transactions: number
+  budgets: number
+  recurring: number
+}
+
+/** Dependencias de una categoría antes de eliminarla. */
+export async function getCategoryUsage(id: string): Promise<CategoryUsage> {
+  const client = requireSupabase()
+  const [transactions, budgets, recurring] = await Promise.all([
+    client.from('transactions').select('id', { count: 'exact', head: true }).eq('category_id', id),
+    client.from('budgets').select('id', { count: 'exact', head: true }).eq('category_id', id),
+    client
+      .from('recurring_expenses')
+      .select('id', { count: 'exact', head: true })
+      .eq('category_id', id),
+  ])
+  if (transactions.error) throwDb(transactions.error)
+  if (budgets.error) throwDb(budgets.error)
+  if (recurring.error) throwDb(recurring.error)
+  return {
+    transactions: transactions.count ?? 0,
+    budgets: budgets.count ?? 0,
+    recurring: recurring.count ?? 0,
+  }
+}
+
+export async function deleteCategorySafely(
+  id: string,
+  replacementId: string | null,
+): Promise<void> {
+  await unwrap(
+    requireSupabase().rpc('delete_category_safely', {
+      p_category_id: id,
+      p_replacement_id: replacementId,
+    }),
+  )
 }

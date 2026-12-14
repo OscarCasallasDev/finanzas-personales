@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { ArrowUpRight, CalendarRange, LayoutDashboard, Menu, Plus, type LucideIcon } from 'lucide-react'
-import { MOBILE_EXTRA_ITEMS } from '@/app/navigation'
+import { MOBILE_NAV_SECTIONS } from '@/app/navigation'
 import {
   Dialog,
   DialogContent,
@@ -41,8 +41,10 @@ function MobileLink({
 export function MobileNav({ onQuickAdd }: { onQuickAdd: () => void }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const location = useLocation()
-  const isMoreActive = MOBILE_EXTRA_ITEMS.some(
-    (item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`),
+  const isMoreActive = MOBILE_NAV_SECTIONS.some((section) =>
+    section.items.some(
+      (item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`),
+    ),
   )
 
   return (
@@ -81,24 +83,34 @@ export function MobileNav({ onQuickAdd }: { onQuickAdd: () => void }) {
           <DialogHeader>
             <DialogTitle>Más secciones</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-1">
-            {MOBILE_EXTRA_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={() => setMoreOpen(false)}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors',
-                    isActive
-                      ? 'bg-primary/10 font-medium text-primary'
-                      : 'text-muted hover:bg-elevated hover:text-foreground',
-                  )
-                }
-              >
-                <item.icon className="size-4" />
-                {item.label}
-              </NavLink>
+          <div className="space-y-4">
+            {MOBILE_NAV_SECTIONS.map((section) => (
+              <div key={section.title}>
+                <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-subtle/80">
+                  {section.title}
+                </p>
+                <div className="grid gap-0.5">
+                  {section.items.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      onClick={() => setMoreOpen(false)}
+                      className={({ isActive }) =>
+                        cn(
+                          'flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors',
+                          isActive
+                            ? 'bg-primary/10 font-medium text-primary'
+                            : 'text-muted hover:bg-elevated hover:text-foreground',
+                        )
+                      }
+                    >
+                      <item.icon className="size-4" />
+                      {item.label}
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </DialogContent>

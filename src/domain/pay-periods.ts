@@ -194,6 +194,7 @@ export function summarizePayPeriod(args: {
   plan?: PayPeriodPlan | null
   cardReserveCents?: number
   debtsDueCents?: number
+  reserveAllocationsCents?: number
 }): PayPeriodSummary {
   const {
     ref,
@@ -203,6 +204,7 @@ export function summarizePayPeriod(args: {
     plan = null,
     cardReserveCents = 0,
     debtsDueCents = 0,
+    reserveAllocationsCents = 0,
   } = args
 
   const periodTransactions = transactions.filter((transaction) =>
@@ -215,11 +217,18 @@ export function summarizePayPeriod(args: {
     (transaction) => transaction.type === 'expense',
   )
 
-  const incomeReceivedCents = sumCents(
-    incomeTransactions
-      .filter((transaction) => transaction.status === 'settled')
+  const settledIncomes = incomeTransactions.filter((transaction) => transaction.status === 'settled')
+  const loanIncomeCents = sumCents(
+    settledIncomes
+      .filter((transaction) => transaction.isLoanIncome)
       .map((transaction) => transaction.amountCents),
   )
+  const incomeReceivedCents = sumCents(
+    settledIncomes
+      .filter((transaction) => !transaction.isLoanIncome)
+      .map((transaction) => transaction.amountCents),
+  )
+  const totalReceivedCents = incomeReceivedCents + loanIncomeCents
   const pendingIncomeCents = sumCents(
     incomeTransactions
       .filter((transaction) => transaction.status === 'pending')
@@ -248,18 +257,24 @@ export function summarizePayPeriod(args: {
     (schedules.length > 0 ? scheduleExpected : pendingIncomeCents)
 
   const committedCents =
-    pendingObligationsCents + Math.max(0, cardReserveCents) + Math.max(0, debtsDueCents)
+    pendingObligationsCents +
+    Math.max(0, cardReserveCents) +
+    Math.max(0, debtsDueCents) +
+    Math.max(0, reserveAllocationsCents)
   const reservedCents = committedCents + savingsCents
-  const availableCents = incomeReceivedCents - expensePaidCents - reservedCents
+  const availableCents = totalReceivedCents - expensePaidCents - reservedCents
   const expectedAvailableCents = expectedIncomeCents - expensePaidCents - reservedCents
 
   return {
     ref,
     expectedIncomeCents,
     incomeReceivedCents,
+    loanIncomeCents,
+    totalReceivedCents,
     pendingIncomeCents,
     expensePaidCents,
     pendingObligationsCents,
+    reserveAllocationsCents: Math.max(0, reserveAllocationsCents),
     savingsCents,
     plannedSavingsCents: plan?.plannedSavingsCents ?? 0,
     cardReserveCents: Math.max(0, cardReserveCents),
@@ -287,6 +302,7 @@ export function summarizeMonth(args: {
   plans?: readonly PayPeriodPlan[]
   cardReserveByPeriod?: Partial<Record<PayPeriod, number>>
   debtsDueByPeriod?: Partial<Record<PayPeriod, number>>
+  reserveAllocationsByPeriod?: Partial<Record<PayPeriod, number>>
 }): MonthPayPeriodSummary {
   const periods = payPeriodsForMonth(args.year, args.month).map((ref) => {
     const plan = args.plans?.find(
@@ -300,6 +316,7 @@ export function summarizeMonth(args: {
       plan,
       cardReserveCents: args.cardReserveByPeriod?.[ref.period] ?? 0,
       debtsDueCents: args.debtsDueByPeriod?.[ref.period] ?? 0,
+      reserveAllocationsCents: args.reserveAllocationsByPeriod?.[ref.period] ?? 0,
     })
   })
 
@@ -312,9 +329,12 @@ export function summarizeMonth(args: {
     ref: { year: args.year, month: args.month, period: 'mid' },
     expectedIncomeCents: sum((p) => p.expectedIncomeCents),
     incomeReceivedCents,
+    loanIncomeCents: sum((p) => p.loanIncomeCents),
+    totalReceivedCents: sum((p) => p.totalReceivedCents),
     pendingIncomeCents: sum((p) => p.pendingIncomeCents),
     expensePaidCents: sum((p) => p.expensePaidCents),
     pendingObligationsCents: sum((p) => p.pendingObligationsCents),
+    reserveAllocationsCents: sum((p) => p.reserveAllocationsCents),
     savingsCents,
     plannedSavingsCents: sum((p) => p.plannedSavingsCents),
     cardReserveCents: sum((p) => p.cardReserveCents),

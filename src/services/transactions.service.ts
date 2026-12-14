@@ -189,3 +189,25 @@ export async function createTransfer(input: TransferInput): Promise<string> {
   )
   return requireData(data, 'No se pudo registrar la transferencia.')
 }
+
+export type LoanIncomeInput = {
+  amountCents: number
+  date: string
+  name: string
+  accountId: string
+  origin: string
+}
+
+/** Registra un préstamo recibido como entrada de dinero y crea la deuda asociada. */
+export async function registerLoanIncome(input: LoanIncomeInput): Promise<string> {
+  const data = await unwrap(
+    requireSupabase().rpc('register_loan_income', {
+      p_amount: numericFromCents(input.amountCents),
+      p_date: input.date,
+      p_name: input.name.trim() || null,
+      p_account_id: input.accountId,
+      p_origin: input.origin.trim(),
+    }),
+  )
+  return requireData(data, 'No se pudo registrar el préstamo.')
+}

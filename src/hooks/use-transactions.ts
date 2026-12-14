@@ -6,9 +6,11 @@ import {
   deleteTransaction,
   listTransactions,
   moveTransactionPeriod,
+  registerLoanIncome,
   reopenObligation,
   settleObligation,
   updateTransaction,
+  type LoanIncomeInput,
   type TransactionInput,
   type TransferInput,
 } from '@/services/transactions.service'
@@ -99,6 +101,17 @@ export function useMoveTransactionPeriod() {
     }) => moveTransactionPeriod(id, payPeriod, periodMonth),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.transactions })
+    },
+  })
+}
+
+export function useRegisterLoanIncome() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (input: LoanIncomeInput) => registerLoanIncome(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.transactions })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.debts })
     },
   })
 }

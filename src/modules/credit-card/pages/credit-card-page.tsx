@@ -8,6 +8,7 @@ import {
   Percent,
   Plus,
   Settings2,
+  Target,
   Trash2,
 } from 'lucide-react'
 import { PageHeader } from '@/components/shared/page-header'
@@ -39,8 +40,16 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Progress } from '@/components/ui/progress'
 import { useToast } from '@/components/ui/toast'
 import { useAccounts } from '@/hooks/use-accounts'
+import {
+  useEnsureCardReserveTarget,
+  usePhase3Ready,
+  useReserveAllocations,
+  useReserveTargets,
+} from '@/hooks/use-reserves'
 import {
   useCardActuals,
   useCardPayments,
@@ -58,11 +67,12 @@ import {
   resolvePurchaseRate,
   simulateCardScenarios,
 } from '@/domain/credit-card'
+import { buildReserveProgress } from '@/domain/reserves'
+import { payPeriodLabel } from '@/domain/pay-periods'
 import { addMonthsToPeriod, currentPeriod, formatDateShort, periodLabel, todayISO } from '@/lib/dates'
 import {
   formatCentsForInput,
   formatCOP,
-  formatPercent,
   parseAmountOrZero,
 } from '@/lib/money'
 import { cn, toErrorMessage } from '@/lib/utils'
@@ -71,9 +81,12 @@ import type {
   CardPurchase,
   CardScheduleRow,
   CreditCard,
+  ReserveAllocation,
 } from '@/types/domain'
 import { CardActualDialog, CardPaymentDialog, PurchaseActualsDialog, PurchaseDialog } from '../components/card-purchase-dialogs'
 import { CardRateDialog, CreditCardDialog } from '../components/card-settings-dialogs'
+import { ReserveAllocationDialog } from '@/modules/reservas/components/reserve-allocation-dialog'
+import { ReserveTargetDialog } from '@/modules/reservas/components/reserve-target-dialog'
 
 function completionLabel(months: number): string {
   if (months <= 0) return '—'
@@ -91,7 +104,12 @@ export function CreditCardPage() {
   const accountsQuery = useAccounts()
   const deletePurchase = useDeleteCardPurchase()
   const deletePayment = useDeleteCardPayment()
+  const phase3Ready = usePhase3Ready()
+  const reserveTargetsQuery = useReserveTargets(phase3Ready)
+  const reserveAllocationsQuery = useReserveAllocations(phase3Ready)
+  const ensureCardTarget = useEnsureCardReserveTarget()
 
+  const [tab, setTab] = useState('resumen')
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null)
   const [cardDialogOpen, setCardDialogOpen] = useState(false)
   const [editingCard, setEditingCard] = useState<CreditCard | null>(null)
@@ -108,6 +126,8 @@ export function CreditCardPage() {
   const [extraMonthly, setExtraMonthly] = useState('')
   const [targetPurchaseId, setTargetPurchaseId] = useState('')
   const [monthlyLimit, setMonthlyLimit] = useState(formatCentsForInput(20_000_000))
+  const [reserveAllocationOpen, setReserveAllocationOpen] = useState(false)
+  const [editReserveTargetOpen, setEditReserveTargetOpen] = useState(false)
 
   const cards = cardsQuery.data ?? []
   const rates = ratesQuery.data ?? []
@@ -171,6 +191,21 @@ export function CreditCardPage() {
   )
   const spendingLimit = parseAmountOrZero(monthlyLimit) ?? 0
   const baseScenario = scenarios[0]
+  const reserveTargets = phase3Ready ? (reserveTargetsQuery.data ?? []) : []
+  const reserveAllocations: ReserveAllocation[] = phase3Ready
+    ? (reserveAllocationsQuery.data ?? [])
+    : []
+  const cardReserveTarget = card
+    ? reserveTargets.find(
+        (target) => target.isActive && target.kind === 'card' && target.linkedId === card.id,
+      ) ?? null
+    : null
+  const cardReserveProgress = cardReserveTarget
+    ? buildReserveProgress([cardReserveTarget], reserveAllocations)[0] ?? null
+    : null
+  const reservesLoading =
+    phase3Ready && (reserveTargetsQuery.isPending || reserveAllocationsQuery.isPending)
+  const reservesError = phase3Ready ? (reserveTargetsQuery.error ?? reserveAllocationsQuery.error) : null
 
   const loading =
     cardsQuery.isPending ||
@@ -185,7 +220,7 @@ export function CreditCardPage() {
   if (loading) {
     return (
       <>
-        <PageHeader title="Tarjeta de crédito" description="Compras, cuotas, intereses y pagos." />
+        <PageHeader title="Tarjeta de crédito" description="Saldo, próximo pago y reserva de tu tarjeta." />
         <LoadingBlock />
       </>
     )
@@ -194,7 +229,7 @@ export function CreditCardPage() {
   if (error) {
     return (
       <>
-        <PageHeader title="Tarjeta de crédito" description="Compras, cuotas, intereses y pagos." />
+        <PageHeader title="Tarjeta de crédito" description="Saldo, próximo pago y reserva de tu tarjeta." />
         <ErrorState
           message={toErrorMessage(error)}
           onRetry={() => {
@@ -227,11 +262,38 @@ export function CreditCardPage() {
   }
   const activeTargetId = targetPurchaseId || cardPurchases[0]?.id || ''
 
+  const createOrUpdateCardTarget = async () => {
+    if (!card || !summary) return
+    try {
+      await ensureCardTarget.mutateAsync({
+        cardId: card.id,
+        name: cardReserveTarget?.name ?? `Pago tarjeta ${card.name}`,
+        targetAmountCents: summary.nextAmountCents,
+        dueDate: summary.nextDueDate,
+      })
+      toast.success(
+        cardReserveTarget
+          ? 'Reserva actualizada con la cuota estimada.'
+          : 'Reserva creada para el próximo pago.',
+      )
+    } catch (mutationError) {
+      toast.error(toErrorMessage(mutationError))
+    }
+  }
+
+  const reserveNeedsUpdate = Boolean(
+    cardReserveTarget &&
+      summary &&
+      summary.nextAmountCents > 0 &&
+      (cardReserveTarget.targetAmountCents !== summary.nextAmountCents ||
+        cardReserveTarget.dueDate !== summary.nextDueDate),
+  )
+
   return (
     <>
       <PageHeader
         title="Tarjeta de crédito"
-        description="Registra compras y pagos reales. Las compras son deuda; el pago es la salida de efectivo."
+        description="Saldo, próximo pago y reserva de tu tarjeta."
         actions={
           card ? (
             <>
@@ -244,15 +306,14 @@ export function CreditCardPage() {
                 Nueva compra
               </Button>
               <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Configurar tarjeta"
+                variant="secondary"
                 onClick={() => {
                   setEditingCard(card)
                   setCardDialogOpen(true)
                 }}
               >
                 <Settings2 className="size-4" />
+                Configurar tarjeta
               </Button>
             </>
           ) : (
@@ -298,42 +359,47 @@ export function CreditCardPage() {
         />
       ) : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <StatCard
-              label="Capital pendiente"
-              value={formatCOP(outstanding)}
-              icon={CreditCardIcon}
-              tone="expense"
-              hint={`${formatCOP(summary?.paidPrincipalCents ?? 0)} pagado`}
-            />
-            <StatCard
-              label="Próxima cuota"
-              value={formatCOP(summary?.nextAmountCents ?? 0)}
-              icon={CalendarClock}
-              tone="warning"
-              hint={
-                summary?.nextDueDate
-                  ? `Vence ${formatDateShort(summary.nextDueDate)}`
-                  : summary?.nextCycle
-                    ? `Ciclo ${summary.nextCycle} · fecha por confirmar`
-                    : 'Sin cuotas pendientes'
-              }
-            />
-            <StatCard
-              label="Interés estimado restante"
-              value={formatCOP(summary?.estimatedInterestRemainingCents ?? 0)}
-              icon={Percent}
-              tone="info"
-              hint={latestRate ? `${latestRate.monthlyRate}% mensual` : 'Sin tasa registrada'}
-            />
-            <StatCard
-              label="Progreso de pago"
-              value={formatPercent(summary?.progressPct ?? 0, 1)}
-              icon={Banknote}
-              tone="savings"
-              hint={`Capital inicial ${formatCOP(summary?.totalCapitalCents ?? 0)}`}
-            />
-          </div>
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList className="w-full justify-start overflow-x-auto sm:w-auto">
+              <TabsTrigger value="resumen">Resumen</TabsTrigger>
+              <TabsTrigger value="compras">Compras</TabsTrigger>
+              <TabsTrigger value="cuotas">Cuotas</TabsTrigger>
+              <TabsTrigger value="simulador">Simulador</TabsTrigger>
+              <TabsTrigger value="tasas">Tasas y pagos</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="resumen" className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <StatCard
+                  label="Saldo pendiente"
+                  value={formatCOP(outstanding)}
+                  icon={CreditCardIcon}
+                  tone="expense"
+                  hint={`${formatCOP(summary?.paidPrincipalCents ?? 0)} pagado`}
+                />
+                <StatCard
+                  label="Fecha límite"
+                  value={
+                    summary?.nextDueDate
+                      ? formatDateShort(summary.nextDueDate)
+                      : 'Por confirmar'
+                  }
+                  icon={CalendarClock}
+                  tone="warning"
+                  hint={
+                    summary?.nextCycle
+                      ? `Ciclo ${summary.nextCycle}`
+                      : 'Configura la fecha de pago'
+                  }
+                />
+                <StatCard
+                  label="Cuota estimada"
+                  value={formatCOP(summary?.nextAmountCents ?? 0)}
+                  icon={Banknote}
+                  tone="info"
+                  hint={latestRate ? `${latestRate.monthlyRate}% mensual` : 'Sin tasa registrada'}
+                />
+              </div>
 
           <Card className="p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -375,21 +441,174 @@ export function CreditCardPage() {
                   }}
                 >
                   <Settings2 className="size-3.5" />
-                  Fechas
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => openEditRate(null)}>
-                  <Percent className="size-3.5" />
-                  Añadir tasa
+                  Configurar tarjeta
                 </Button>
                 {!card.paymentDueDay && (
                   <span className="self-center text-[11px] text-warning">
-                    Configura la fecha de pago para reservar cuotas por quincena.
+                    Configura la fecha de pago para calcular el próximo vencimiento.
                   </span>
                 )}
               </div>
             </div>
           </Card>
 
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <Target className="size-4 text-primary" />
+                  Reserva del próximo pago
+                </CardTitle>
+                <CardDescription>
+                  Aparta dinero desde tus quincenas. No es un pago realizado.
+                </CardDescription>
+              </div>
+              {phase3Ready && cardReserveTarget && (
+                <Button variant="ghost" size="sm" asChild>
+                  <Link to="/reservas">Ver todas</Link>
+                </Button>
+              )}
+            </CardHeader>
+            <CardContent>
+              {!phase3Ready ? (
+                <p className="text-xs leading-relaxed text-subtle">
+                  Las reservas entre quincenas se activan con la migración de fase 3.{' '}
+                  <Link to="/reservas" className="text-primary hover:underline">
+                    Ver reservas
+                  </Link>
+                </p>
+              ) : reservesLoading ? (
+                <p className="text-xs text-subtle">Cargando reserva…</p>
+              ) : reservesError ? (
+                <p className="text-xs text-expense">{toErrorMessage(reservesError)}</p>
+              ) : !cardReserveTarget ? (
+                <div className="space-y-3">
+                  {summary && summary.nextAmountCents > 0 ? (
+                    <>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <p className="text-sm text-muted">
+                          Próximo pago estimado:{' '}
+                          <span className="tabular font-semibold text-foreground">
+                            {formatCOP(summary.nextAmountCents)}
+                          </span>
+                        </p>
+                        <p className="text-xs text-subtle">
+                          {summary.nextDueDate
+                            ? `Límite ${formatDateShort(summary.nextDueDate)}`
+                            : 'Fecha por confirmar'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => void createOrUpdateCardTarget()}
+                          disabled={ensureCardTarget.isPending}
+                        >
+                          <Target className="size-3.5" />
+                          Crear reserva para este pago
+                        </Button>
+                        <span className="text-[11px] text-subtle">
+                          Reservado {formatCOP(0)} · Falta {formatCOP(summary.nextAmountCents)}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-subtle">No hay una cuota pendiente por reservar.</p>
+                  )}
+                </div>
+              ) : cardReserveProgress ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <p className="text-sm font-medium">{cardReserveProgress.target.name}</p>
+                    <p className="text-xs text-subtle">
+                      {cardReserveProgress.target.dueDate
+                        ? `Límite ${formatDateShort(cardReserveProgress.target.dueDate)}`
+                        : 'Sin fecha límite'}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div>
+                      <p className="text-subtle">Objetivo</p>
+                      <p className="tabular font-medium">
+                        {formatCOP(cardReserveProgress.target.targetAmountCents)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-subtle">Reservado</p>
+                      <p className="tabular font-medium text-primary">
+                        {formatCOP(cardReserveProgress.reservedCents)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-subtle">Falta por reservar</p>
+                      <p className="tabular font-medium text-warning">
+                        {formatCOP(cardReserveProgress.remainingCents)}
+                      </p>
+                    </div>
+                  </div>
+                  <Progress
+                    value={cardReserveProgress.progressPct}
+                    barClassName={
+                      cardReserveProgress.remainingCents === 0 ? 'bg-income' : 'bg-primary'
+                    }
+                  />
+                  {cardReserveProgress.allocations.length > 0 && (
+                    <ul className="space-y-1 rounded-xl border border-border bg-surface/50 p-2.5 text-[11px]">
+                      {cardReserveProgress.allocations.map((allocation) => (
+                        <li key={allocation.id} className="flex justify-between gap-2">
+                          <span className="text-subtle">
+                            {payPeriodLabel({
+                              year: Number(allocation.periodMonth.slice(0, 4)),
+                              month: Number(allocation.periodMonth.slice(5, 7)),
+                              period: allocation.period,
+                            })}
+                          </span>
+                          <span className="tabular font-medium">
+                            {formatCOP(allocation.amountCents)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" onClick={() => setReserveAllocationOpen(true)}>
+                      <Target className="size-3.5" />
+                      {cardReserveProgress.remainingCents === 0
+                        ? 'Editar quincenas'
+                        : 'Asignar desde quincena'}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setEditReserveTargetOpen(true)}
+                    >
+                      Editar reserva
+                    </Button>
+                    {reserveNeedsUpdate && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void createOrUpdateCardTarget()}
+                        disabled={ensureCardTarget.isPending}
+                      >
+                        Actualizar a cuota estimada
+                      </Button>
+                    )}
+                  </div>
+                  {reserveNeedsUpdate && summary && (
+                    <p className="text-[11px] text-warning">
+                      La cuota estimada ahora es {formatCOP(summary.nextAmountCents)}
+                      {summary.nextDueDate ? ` con límite ${formatDateShort(summary.nextDueDate)}` : ''}.
+                      Actualiza la reserva si cambió.
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+            </TabsContent>
+
+            <TabsContent value="compras">
           <Card>
             <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
               <div>
@@ -490,13 +709,14 @@ export function CreditCardPage() {
               )}
             </CardContent>
           </Card>
+            </TabsContent>
 
+            <TabsContent value="cuotas">
           <Card>
             <CardHeader>
-              <CardTitle>Calendario de cuotas</CardTitle>
+              <CardTitle>Cuotas estimadas</CardTitle>
               <CardDescription>
-                Proyección matemática con las tasas registradas. Si no hay fecha de primer
-                extracto, se muestran ciclos relativos.
+                Proyección por ciclo con las tasas registradas. La cuota real del extracto prevalece.
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0 pb-0">
@@ -545,23 +765,24 @@ export function CreditCardPage() {
                 </Table>
               )}
             </CardContent>
-            {cycles.length > 0 && (
-              <div className="border-t border-border/70 px-5 py-3 text-[11px] leading-relaxed text-subtle">
-                Referencia histórica informada: $205.509 / $192.925 / $139.093 para los meses 1 a 6.
-                Cálculo actual (tasa más reciente):{' '}
-                {cycles.slice(0, 6).map((cycle) => formatCOP(cycle.estimatedTotalCents)).join(' / ')}.
-                Es una proyección; la cuota real del extracto prevalece.
-              </div>
-            )}
           </Card>
+            </TabsContent>
 
+            <TabsContent value="tasas">
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
-              <CardHeader>
-                <CardTitle>Tasas e intereses</CardTitle>
-                <CardDescription>
-                  Configurables por vigencia y fuente. No hay tasas codificadas en la interfaz.
-                </CardDescription>
+              <CardHeader className="flex-row items-start justify-between gap-2">
+                <div>
+                  <CardTitle>Tasas e intereses</CardTitle>
+                  <CardDescription>
+                    Historial por vigencia. Interés estimado restante:{' '}
+                    {formatCOP(summary?.estimatedInterestRemainingCents ?? 0)}.
+                  </CardDescription>
+                </div>
+                <Button variant="secondary" size="sm" onClick={() => openEditRate(null)}>
+                  <Percent className="size-3.5" />
+                  Añadir tasa
+                </Button>
               </CardHeader>
               <CardContent>
                 {cardRates.length === 0 ? (
@@ -645,13 +866,14 @@ export function CreditCardPage() {
               </CardContent>
             </Card>
           </div>
+            </TabsContent>
 
+            <TabsContent value="simulador">
           <Card>
             <CardHeader>
               <CardTitle>Simulador de abonos</CardTitle>
               <CardDescription>
-                Compara estrategias. El abono adicional se aplica a capital y se asume que acorta
-                el plazo; las condiciones del banco prevalecen.
+                Compara abonos adicionales. Las condiciones del banco prevalecen.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -764,12 +986,29 @@ export function CreditCardPage() {
                 </p>
               )}
               <p className="text-[11px] leading-relaxed text-subtle">
-                No se recomienda una estrategia solo por el interés: revisa tu liquidez quincenal y
-                tus obligaciones. El límite es orientativo y no bloquea pagos.
+                El límite es orientativo. Revisa tu liquidez quincenal antes de decidir.
               </p>
             </CardContent>
           </Card>
+            </TabsContent>
+          </Tabs>
         </div>
+      )}
+
+      {card && cardReserveTarget && (
+        <>
+          <ReserveAllocationDialog
+            open={reserveAllocationOpen}
+            onOpenChange={setReserveAllocationOpen}
+            target={cardReserveTarget}
+            allocations={reserveAllocations}
+          />
+          <ReserveTargetDialog
+            open={editReserveTargetOpen}
+            onOpenChange={setEditReserveTargetOpen}
+            target={cardReserveTarget}
+          />
+        </>
       )}
 
       <CreditCardDialog
