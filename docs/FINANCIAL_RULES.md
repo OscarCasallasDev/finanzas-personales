@@ -1,4 +1,4 @@
-# Reglas financieras canónicas (fase 3)
+# Reglas financieras canónicas (fase 4)
 
 Este documento define cómo se calcula cada cifra. Si una implementación difiere de estas
 reglas, la implementación es el error. Todo cálculo vive en `src/domain/financial.ts`
@@ -155,60 +155,78 @@ Un movimiento pertenece al período de su fecha original, siempre.
   única). Al pagar se guardan fecha real, valor real y cuenta; el esperado queda en
   `expected_amount`. No se crea otro movimiento.
 
-## 13. Tarjeta de crédito (fase 2)
+## 13. Tarjeta de crédito (fase 2 y fase 4)
 
 - Una compra de tarjeta es una **deuda**, no un gasto de efectivo. No se inserta en
   `transactions` al comprarla.
-- La proyección se calcula con amortización francesa de cuota fija:
-  `cuota = capital × i / (1 − (1+i)^−n)`, con `i = tasa mensual / 100`.
-  Interés del período = saldo × i; capital = cuota − interés. La última cuota ajusta el saldo.
-  Redondeo uniforme al peso colombiano (100 centavos).
-- Cada compra tiene capital, cuotas, fecha de compra, primer extracto, cuota informada por el
-  banco y una tasa configurable (`card_interest_rates`). La tasa inicial es 2,10% mensual /
-  28,31% E.A., vigente desde 2026-11-01, fuente tarifario BBVA noviembre 2026 y **no
-  confirmada** para diciembre.
-- La fecha de corte es el día 30 (no confirmada). La fecha límite de pago está pendiente. Sin
-  fecha de pago no se asigna reserva de tarjeta a una quincena ni aparece en el calendario.
+- **Proyección Fase 4 (BBVA):** capital fijo por cuota e interés sobre el saldo pendiente.
+  `capital_cuota = round(capital / n)` al peso; `interés = round(saldo × i)` con
+  `i = tasa mensual / 100`; `pago = capital_cuota + interés`. La última cuota ajusta el
+  capital restante para que la suma sea exactamente el capital de la compra. Redondeo uniforme
+  al peso colombiano (100 centavos). `buildAmortizationSchedule` francesa se conserva solo
+  para el simulador de abonos.
+- Configuración inicial automática (`bootstrap_phase4_data`): BBVA Mastercard Gold, corte
+  día 30, pago día 15 del mes siguiente, corte anterior 2026-11-30, límite anterior
+  2026-12-15, próxima corte 2026-12-30 y límite 2027-01-15. Tasa mensual 2,16% y efectiva
+  anual 29,24%, vigente desde 2026-11-01, confirmada.
+- Compras iniciales con primer extracto 2026-12-30: Boletas Ticketmaster $776.500/6
+  (2026-12-07), Comida La Capilla $253.000/5 (2026-12-11) y Gasolina $47.656/4 (2026-12-11,
+  capital real exacto; no $47.800 ni cuota redondeada $12.000). Capital total $1.077.156.
+- Proyección de referencia con tasa 2,16%: ene $215.197, feb $211.052, mar $206.907,
+  abr $202.760, may $186.701, jun $132.210. Intereses estimados $77.671; total proyectado
+  $1.154.827. Son estimaciones matemáticas (diferencias de ±1 peso por redondeo), **no**
+  valores certificados por BBVA.
 - **Proyección ≠ realidad.** Los valores reales facturados por cuota se guardan en
   `card_installment_actuals` y prevalecen sobre la proyección. Si el banco cambia la cuota,
-  el dato real manda.
+  el dato real manda; no se vuelven a sumar intereses estimados sobre un extracto real ni se
+  cuenta dos veces el capital.
 - **Pago de tarjeta**: RPC atómica crea un gasto pagado (salida real de efectivo) y una fila
   en `card_payments`; solo la porción de capital reduce el capital pendiente. El interés
   pagado se registra aparte y no reduce capital. Eliminar el pago revierte ambos registros.
-  El gasto y el capital pendiente son reportes distintos; no se suman dos veces.
-- Los escenarios A–D son proyecciones: A cuotas normales; B abono adicional al mayor saldo;
-  C prioriza una compra; D reparte el abono. Se asume que el abono extra reduce plazo
-  (supuesto de simulación); las condiciones y canales de BBVA prevalecen. La cifra de interés
-  no basta para recomendar: se muestra el flujo mensual y un límite orientativo (por defecto
-  $200.000, editable; no bloquea).
-- Las compras iniciales son Boletas $776.500/6, La Capilla $253.000/5 y Gasolina $47.800/4
-  (capital real provisional; valor redondeado informado $48.000). Sus fechas de compra y
-  primeros extractos quedan pendientes salvo Gasolina (2026-12-11).
+- **Reserva recomendada** (`reserve_targets` + `reserve_allocations`): el pago proyectado de
+  enero 2027 ($215.197) se reparte entre las dos quincenas de diciembre de 2026:
+  $107.599 (quincena 15) y $107.598 (fin de mes). Es editable. Estar completamente reservado
+  no marca la tarjeta como pagada; solo el pago real cambia la obligación.
+- Los escenarios A–D del simulador son proyecciones separadas del capital pendiente real.
 
 ## 14. Datos iniciales y calendario
 
-- La carga inicial es una acción manual e idempotente por identidad (`seed_phase2_data`).
-  Crea: 2 ingresos planificados de $500.000, ChatGPT $21.000, Movistar $50.000,
-  OpenCode $36.000, Spotify $13.000, Google One $20.000, deudas Persona J $200.000 /
-  Mamá $50.000 / Andrés $20.000 y la tarjeta BBVA con las 3 compras + tasa.
-- No marca ingresos como recibidos ni obligaciones como pagadas. Genera obligaciones
-  pendientes del mes actual y siguiente, sin duplicados.
-- El marcador `profiles.phase2_seeded_at` evita recrear datos si se vuelve a pulsar.
-- No se ejecuta automáticamente para visitantes: evita cargar información personal en
-  identidades anónimas ajenas.
+- `seed_phase2_data` es la carga histórica manual e idempotente (marcador
+  `profiles.phase2_seeded_at`). Se conserva por compatibilidad.
+- `bootstrap_phase4_data` es la configuración automática e idempotente del propietario
+  (`profiles.phase4_seeded_at`). No borra movimientos, no duplica pagos existentes y solo
+  inserta lo que falta:
+  - cuentas X, Nequi, Bancolombia, BBVA y Efectivo (saldo inicial 0; sin inventar saldos);
+  - gastos fijos: ChatGPT $21.000 día 2 (fin de mes), Gimnasio $70.000 día 2 (fin de mes),
+    OpenCode $36.000 día 1 (quincena 15), Movistar $48.900 día 7 (quincena 15),
+    Google One $8.900 día 13 (fin de mes), Spotify $13.000 día 24 (quincena 15);
+  - gasto real del ingreso recibido del 2026-12-15: $652.000; y Google One pagado el
+    2026-12-15 por $8.900 (si ya existe, no se duplica ni se crea otro pendiente);
+  - única deuda personal pendiente: Persona J por $100.000. Si las deudas semilla Mamá/Andrés
+    ya tienen un gasto pagado asociado, se vinculan sin crear movimientos nuevos;
+  - tarjeta BBVA y reservas de la sección 13;
+  - presupuesto de gasolina: $136.000 mensuales repartidos $68.000 en cada quincena.
+- `ensure_phase4_month(year, month)` es idempotente: crea el presupuesto de gasolina del mes
+  si falta y genera las obligaciones recurrentes del mes sin duplicar claves existentes.
+- No se crean ingresos automáticos para próximas quincenas ni se marcan obligaciones como
+  pagadas sin registro real (salvo el Google One confirmado por el propietario).
 - El calendario combina ingresos planificados/recibidos, gastos y obligaciones, deudas,
-  cuotas de tarjeta con fecha y aportes/ahorros planificados. Las cuotas de tarjeta sin fecha
-  de pago no se inventan: aparecen como pendientes de configuración.
+  cuotas de tarjeta con fecha, ahorros y reservas; distingue pagado, pendiente, reservado y
+  vencido. Permite pagar una obligación pendiente reutilizando su mismo movimiento (no crea
+  un gasto nuevo).
 
 ## 15. Redondeo y pruebas
 
 - Centavos enteros en TypeScript; `numeric(14,2)` en PostgreSQL; redondeo al peso en cuotas de
   tarjeta (`roundToPeso`). No se suman intereses proyectados a movimientos reales.
 - Las pruebas unitarias cubren quincenas, meses de 28/29/30/31 días, disponibilidad, reservas,
-  presupuestos, amortización francesa, fechas de corte/pago, abonos, escenarios, préstamos y
+  presupuestos, proyección de tarjeta con capital fijo y tasa 2,16% (seis meses, $77.671 de
+  intereses), fechas de corte/pago, abonos, escenarios, préstamos, grupos de estadísticas y
   disponibilidad global.
-- La suite SQL valida RLS, RPC, triggers, seed idempotente, tarjeta, generación recurrente,
-  préstamos, reservas entre quincenas y borrado seguro de categorías.
+- La suite SQL (60 comprobaciones) valida RLS, RPC, triggers, seeds idempotentes, tarjeta,
+  generación recurrente, préstamos, reservas entre quincenas, borrado seguro de categorías y
+  bootstrap de Fase 4 (cuentas, gastos fijos, tarjeta, ingreso, Google One, deuda Persona J,
+  reserva de tarjeta y gasolina).
 
 ## 16. Fase 3: disponibilidad global, reservas y categorías
 
@@ -233,4 +251,26 @@ Un movimiento pertenece al período de su fecha original, siempre.
   movimientos, gastos fijos y presupuestos (fusionando asignaciones) a otra categoría del mismo
   tipo; nunca elimina movimientos. Las categorías del sistema (`debt_payment`, `card_payment`,
   `salary`, `other_income`, `loan_income`) están protegidas.
+
+## 17. Fase 4: control real, gasolina, ahorro y estadísticas
+
+- **Presupuesto quincenal automático:** al recibir un ingreso se muestra “Distribución de mi
+  quincena” con recibido, reservado, pagado y libre. La distribución habitual de gastos fijos
+  es: quincena del 15 → Movistar $48.900 + Spotify $13.000 + OpenCode $36.000 = $97.900;
+  fin de mes → ChatGPT $21.000 + Google One $8.900 + Gimnasio $70.000 = $99.900. A ello se
+  suman la reserva de tarjeta ($105.000 de referencia por quincena, editable vía objetivo) y
+  gasolina ($68.000 por quincena). Las excepciones pagadas fuera de su quincena quedan como
+  gastos reales y no se vuelven a descontar del siguiente período.
+- **Dinero disponible** = saldo real de cuentas − reservas vigentes. No se restan dos veces
+  gastos ya pagados ni obligaciones reservadas. Las reservas no son gastos reales.
+- **Gasolina:** presupuesto de $68.000 por quincena (`budgets` + `budget_allocations`). Las
+  compras reales se registran como gasto y reducen el restante; no se crea un gasto automático.
+- **Ahorro flexible:** sin porcentaje obligatorio. Los aportes y metas son manuales y se
+  muestran separados del dinero libre. Transferir a una cuenta de ahorro propia es una
+  transferencia entre cuentas, no un gasto ni un ingreso.
+- **Estadísticas:** grupos Suscripciones, Salud y gimnasio, Alimentación, Gasolina y
+  transporte, Gastos personales, Deudas y Otros gastos. Importe = gastos `settled` del mes por
+  categoría; porcentaje = importe ÷ ingresos reales recibidos del mes (excluye préstamos); se
+  compara con el mes anterior y se separa entre las dos quincenas. Las reservas, pendientes,
+  transferencias y capital de tarjeta no se cuentan como gasto.
 

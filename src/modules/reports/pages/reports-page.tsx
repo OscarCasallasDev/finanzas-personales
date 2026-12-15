@@ -42,6 +42,7 @@ import {
 } from '@/components/ui/table'
 import { useToast } from '@/components/ui/toast'
 import { useAccounts } from '@/hooks/use-accounts'
+import { useBudgets } from '@/hooks/use-budgets'
 import { useCategories } from '@/hooks/use-categories'
 import { usePeriod } from '@/hooks/use-period'
 import { useSavingsContributions } from '@/hooks/use-savings'
@@ -54,6 +55,10 @@ import {
   monthlySeries,
   summarizeTransactions,
 } from '@/domain/financial'
+import {
+  buildExpenseGroupStats,
+  expenseGroupForCategoryName,
+} from '@/domain/insights'
 import { MONTH_LABELS, currentPeriod, periodKey, periodLabel } from '@/lib/dates'
 import { buildCsv, type CsvColumn } from '@/lib/csv'
 import { formatCOP, formatPercent, numericFromCents, sumCents } from '@/lib/money'
@@ -76,6 +81,7 @@ export function ReportsPage() {
   const categoriesQuery = useCategories()
   const accountsQuery = useAccounts()
   const contributionsQuery = useSavingsContributions()
+  const budgetsQuery = useBudgets(period.year)
 
   const [scope, setScope] = useState<Scope>('month')
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
@@ -85,14 +91,20 @@ export function ReportsPage() {
   const categories = categoriesQuery.data ?? []
   const accounts = accountsQuery.data ?? []
   const contributions = contributionsQuery.data ?? []
+  const budgets = budgetsQuery.data ?? []
 
   const loading =
     transactionsQuery.isPending ||
     categoriesQuery.isPending ||
     accountsQuery.isPending ||
-    contributionsQuery.isPending
+    contributionsQuery.isPending ||
+    budgetsQuery.isPending
   const error =
-    transactionsQuery.error ?? categoriesQuery.error ?? accountsQuery.error ?? contributionsQuery.error
+    transactionsQuery.error ??
+    categoriesQuery.error ??
+    accountsQuery.error ??
+    contributionsQuery.error ??
+    budgetsQuery.error
 
   const accountMap = new Map(accounts.map((account) => [account.id, account]))
   const categoryMap = new Map(categories.map((category) => [category.id, category]))
@@ -149,6 +161,36 @@ export function ReportsPage() {
 
   const topCategories = categoryData.slice(0, 8)
   const currentMonth = currentPeriod()
+  const groupStats = useMemo(
+    () =>
+      buildExpenseGroupStats({
+        year: period.year,
+        month: period.month,
+        transactions,
+        categories,
+      }),
+    [period.year, period.month, transactions, categories],
+  )
+  const personalBudgetCents = sumCents(
+    budgets
+      .filter(
+        (budget) =>
+          budget.month === period.month &&
+          expenseGroupForCategoryName(
+            categories.find((category) => category.id === budget.categoryId)?.name,
+          ) === 'personal',
+      )
+      .map((budget) => budget.amountCents),
+  )
+  const personalGroup = groupStats.groups.find((group) => group.key === 'personal')
+  const personalUsedPct =
+    personalBudgetCents > 0
+      ? Math.round(((personalGroup?.amountCents ?? 0) / personalBudgetCents) * 100)
+      : 0
+  const personalRemainingCents = Math.max(
+    0,
+    personalBudgetCents - (personalGroup?.amountCents ?? 0),
+  )
 
   const filtersLabel = [
     scope === 'month' ? periodLabel(period) : `Año ${period.year}`,
@@ -417,6 +459,81 @@ export function ReportsPage() {
             </p>
           </Card>
         </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>En qué se está utilizando el salario</CardTitle>
+            <CardDescription>
+              {periodLabel(period)} · porcentaje calculado sobre ingresos reales recibidos (
+              {formatCOP(groupStats.incomeCents)})
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {personalBudgetCents > 0 && (
+              <p
+                className={cn(
+                  'rounded-xl border px-3 py-2 text-xs',
+                  personalUsedPct >= 100
+                    ? 'border-expense/30 bg-expense/10 text-expense'
+                    : personalUsedPct >= 80
+                      ? 'border-warning/30 bg-warning/10 text-warning'
+                      : 'border-border bg-surface/50 text-muted',
+                )}
+              >
+                {personalUsedPct >= 80
+                  ? `Ya utilizaste el ${personalUsedPct}% de tu presupuesto de gastos personales.`
+                  : `Te quedan ${formatCOP(personalRemainingCents)} disponibles para gastos personales.`}
+              </p>
+            )}
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Grupo</TableHead>
+                    <TableHead className="text-right">Gastado</TableHead>
+                    <TableHead className="text-right">% ingresos</TableHead>
+                    <TableHead className="text-right">Mes anterior</TableHead>
+                    <TableHead className="text-right">Quincena 15</TableHead>
+                    <TableHead className="text-right">Fin de mes</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {groupStats.groups.map((group) => (
+                    <TableRow key={group.key}>
+                      <TableCell className="font-medium">{group.label}</TableCell>
+                      <TableCell className="tabular text-right">
+                        {formatCOP(group.amountCents)}
+                      </TableCell>
+                      <TableCell className="tabular text-right">
+                        {formatPercent(group.shareOfIncomePct)}
+                      </TableCell>
+                      <TableCell className="tabular text-right text-muted">
+                        {formatCOP(group.previousMonthCents)}
+                        {group.changePct !== null && group.previousMonthCents > 0 && (
+                          <span
+                            className={cn(
+                              'ml-1 text-[10px]',
+                              group.changePct > 0 ? 'text-expense' : 'text-income',
+                            )}
+                          >
+                            {group.changePct > 0 ? '+' : ''}
+                            {group.changePct.toFixed(0)}%
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="tabular text-right">
+                        {formatCOP(group.midCents)}
+                      </TableCell>
+                      <TableCell className="tabular text-right">
+                        {formatCOP(group.endCents)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
 
         <div className="grid gap-4 xl:grid-cols-3">
           <Card className="xl:col-span-2">

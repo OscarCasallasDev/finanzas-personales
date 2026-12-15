@@ -20,6 +20,7 @@ export type ProfileRow = {
   currency: string
   timezone: string
   phase2_seeded_at: string | null
+  phase4_seeded_at: string | null
   created_at: string
 }
 
@@ -343,6 +344,8 @@ export type CreditCardRow = {
   payment_due_day: number | null
   statement_confirmed: boolean
   payment_due_confirmed: boolean
+  previous_statement_date: string | null
+  previous_payment_due_date: string | null
   is_active: boolean
   created_at: string
   updated_at: string
@@ -358,6 +361,8 @@ export type CreditCardInsert = {
   payment_due_day?: number | null
   statement_confirmed?: boolean
   payment_due_confirmed?: boolean
+  previous_statement_date?: string | null
+  previous_payment_due_date?: string | null
   is_active?: boolean
 }
 
@@ -750,6 +755,14 @@ export type Database = {
       delete_category_safely: {
         Args: { p_category_id: string; p_replacement_id?: string | null }
         Returns: undefined
+      }
+      bootstrap_phase4_data: {
+        Args: Record<string, never>
+        Returns: number
+      }
+      ensure_phase4_month: {
+        Args: { p_year: number; p_month: number }
+        Returns: number
       }
     }
     Enums: {

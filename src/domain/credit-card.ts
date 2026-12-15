@@ -101,6 +101,43 @@ export function buildAmortizationSchedule(
   return rows
 }
 
+/**
+ * Proyección con capital fijo por cuota e intereses sobre el saldo pendiente
+ * (método usado para la tarjeta BBVA en Fase 4). La última cuota ajusta el
+ * capital restante para que la suma sea exactamente el capital de la compra.
+ */
+export function buildFixedPrincipalSchedule(
+  capitalCents: number,
+  installments: number,
+  monthlyRatePct: number,
+): AmortizationRow[] {
+  const capital = Math.round(capitalCents)
+  const count = Math.max(1, Math.floor(installments))
+  if (capital <= 0) return []
+
+  const rate = Math.max(0, monthlyRatePct) / 100
+  const rows: AmortizationRow[] = []
+  let balance = capital
+  const basePrincipal = roundToPeso(capital / count)
+
+  for (let index = 1; index <= count; index += 1) {
+    if (balance <= 0) break
+    const interest = roundToPeso(balance * rate)
+    const principal =
+      index === count ? balance : Math.min(basePrincipal, balance)
+    balance -= principal
+    rows.push({
+      number: index,
+      paymentCents: principal + interest,
+      interestCents: interest,
+      principalCents: principal,
+      balanceCents: Math.max(0, balance),
+    })
+  }
+
+  return rows
+}
+
 export function resolvePurchaseRate(
   purchase: CardPurchase,
   rates: readonly CardInterestRate[],
@@ -158,7 +195,7 @@ export function buildCardScheduleRows(args: {
   for (const purchase of purchases) {
     if (purchase.isCancelled) continue
     const rate = resolvePurchaseRate(purchase, rates)
-    const schedule = buildAmortizationSchedule(
+    const schedule = buildFixedPrincipalSchedule(
       purchase.capitalCents,
       purchase.installments,
       rate?.monthlyRate ?? 0,

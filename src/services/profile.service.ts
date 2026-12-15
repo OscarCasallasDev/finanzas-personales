@@ -5,6 +5,7 @@ import { requireData, unwrap } from './base'
 export type Profile = {
   id: string
   phase2SeededAt: string | null
+  phase4SeededAt: string | null
 }
 
 export async function getProfile(): Promise<Profile> {
@@ -15,5 +16,6 @@ export async function getProfile(): Promise<Profile> {
   return {
     id: profile.id,
     phase2SeededAt: profile.phase2_seeded_at,
+    phase4SeededAt: profile.phase4_seeded_at ?? null,
   }
 }

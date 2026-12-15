@@ -24,7 +24,7 @@ export function SeedInitialDataCard({
 
   const profile = profileQuery.data
   if (!profile) return null
-  const seeded = Boolean(profile.phase2SeededAt)
+  const seeded = Boolean(profile.phase2SeededAt || profile.phase4SeededAt)
 
   const handleSeed = () => {
     seedMutation.mutate(undefined, {

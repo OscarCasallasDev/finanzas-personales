@@ -12,7 +12,13 @@ import type {
 import { contributionPayPeriod, payPeriodPayDate, resolvePayPeriod, transactionPayPeriod } from './pay-periods'
 
 export type CalendarEventType = 'income' | 'expense' | 'debt' | 'card' | 'savings'
-export type CalendarEventStatus = 'expected' | 'pending' | 'paid' | 'planned'
+export type CalendarEventStatus =
+  | 'expected'
+  | 'pending'
+  | 'reserved'
+  | 'overdue'
+  | 'paid'
+  | 'planned'
 
 export type CalendarEvent = {
   id: string
@@ -36,6 +42,8 @@ export const CALENDAR_TYPE_LABELS: Record<CalendarEventType, string> = {
 export const CALENDAR_STATUS_LABELS: Record<CalendarEventStatus, string> = {
   expected: 'Esperado',
   pending: 'Pendiente',
+  reserved: 'Reservado',
+  overdue: 'Vencido',
   paid: 'Pagado',
   planned: 'Planificado',
 }
@@ -64,8 +72,10 @@ export function buildCalendarEvents(args: {
   cardRows: readonly CardScheduleRow[]
   plans: readonly PayPeriodPlan[]
   cardName?: string
+  today?: string
 }): CalendarEvent[] {
   const { year, month, transactions, schedules, contributions, debts, debtPayments, cardRows, plans } = args
+  const today = args.today ?? todayISO()
   const events: CalendarEvent[] = []
 
   for (const schedule of schedules) {
@@ -102,7 +112,12 @@ export function buildCalendarEvents(args: {
       name: transaction.name,
       amountCents: transaction.amountCents,
       type: transaction.type === 'income' ? 'income' : 'expense',
-      status: transaction.status === 'settled' ? 'paid' : 'pending',
+      status:
+        transaction.status === 'settled'
+          ? 'paid'
+          : transaction.type === 'expense' && date < today
+            ? 'overdue'
+            : 'pending',
       period,
       detail: transaction.expenseKind ? `Gasto ${transaction.expenseKind}` : null,
     })
@@ -121,7 +136,7 @@ export function buildCalendarEvents(args: {
       name: `Deuda · ${debt.name}`,
       amountCents: outstanding,
       type: 'debt',
-      status: 'pending',
+      status: debt.dueDate < today ? 'overdue' : 'pending',
       period: resolvePayPeriod(debt.dueDate, { kind: 'expense' }),
       detail: `Prioridad ${debt.priority}`,
     })
@@ -181,7 +196,7 @@ export function buildCalendarEvents(args: {
       name: `Cuota tarjeta · ${row.purchaseName}`,
       amountCents: row.actualTotalCents ?? row.projectedPaymentCents,
       type: 'card',
-      status: row.isPaid ? 'paid' : 'pending',
+      status: row.isPaid ? 'paid' : row.dueDate < today ? 'overdue' : 'pending',
       period: resolvePayPeriod(row.dueDate, { kind: 'expense' }),
       detail: `${args.cardName ?? 'Tarjeta'} · cuota ${row.installmentNumber}`,
     })

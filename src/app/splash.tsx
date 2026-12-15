@@ -11,7 +11,7 @@ export function SplashScreen() {
         Preparando tu espacio financiero…
       </div>
       <p className="max-w-xs text-xs leading-relaxed text-subtle">
-        Se está creando o recuperando tu identidad anónima en este navegador.
+        Recuperando tu sesión…
       </p>
     </div>
   )
@@ -33,7 +33,7 @@ export function FatalErrorScreen({
             <AlertTriangle className="size-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-lg font-semibold">No se pudo iniciar la sesión anónima</h1>
+            <h1 className="text-lg font-semibold">No se pudo iniciar la sesión</h1>
             <p className="text-sm text-muted">{message}</p>
           </div>
         </div>
@@ -41,16 +41,11 @@ export function FatalErrorScreen({
         <ul className="mt-5 space-y-2 rounded-xl border border-border bg-surface/60 p-4 text-xs text-muted">
           <li className="flex items-start gap-2">
             <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            Verifica en Supabase que Authentication → Providers → Anonymous esté habilitado.
+            Confirma que la aplicación está conectada y que la migración está aplicada.
           </li>
           <li className="flex items-start gap-2">
             <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            Confirma que ejecutaste la migración en supabase/migrations.
-          </li>
-          <li className="flex items-start gap-2">
-            <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            Revisa que VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY sean correctas y vuelve a
-            desplegar o reiniciar el servidor.
+            Revisa la configuración del proyecto y vuelve a intentar.
           </li>
         </ul>
 

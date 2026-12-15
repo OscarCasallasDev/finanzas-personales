@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDownLeft,
@@ -47,6 +47,7 @@ import { useDebtPayments, useDebts } from '@/hooks/use-debts'
 import { useIncomeSchedules } from '@/hooks/use-income-schedules'
 import { usePayPeriodPlans } from '@/hooks/use-pay-period-plans'
 import { useGenerateRecurringExpenses } from '@/hooks/use-recurring'
+import { useEnsurePhase4Month } from '@/hooks/use-seed'
 import {
   usePhase3Ready,
   useReserveAllocations,
@@ -136,6 +137,7 @@ export function QuincenasPage() {
   const reserveTargetsQuery = useReserveTargets(phase3Ready)
   const reserveAllocationsQuery = useReserveAllocations(phase3Ready)
   const generateMutation = useGenerateRecurringExpenses()
+  const { mutate: ensurePhase4Month } = useEnsurePhase4Month()
   const moveMutation = useMoveTransactionPeriod()
 
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false)
@@ -231,6 +233,16 @@ export function QuincenasPage() {
     reserveAllocations,
     ref,
   )
+  const outstandingDebts = debts
+    .map((debt) => {
+      const paid = sumCents(
+        debtPayments
+          .filter((payment) => payment.debtId === debt.id)
+          .map((payment) => payment.amountCents),
+      )
+      return { debt, outstandingCents: Math.max(0, debt.initialAmountCents - paid) }
+    })
+    .filter((item) => item.outstandingCents > 0)
   const debtDueItems = (hasDebtTarget
     ? []
     : debts.filter((debt) => debt.dueDate && isDateInPayPeriodWindow(debt.dueDate, ref))
@@ -244,6 +256,13 @@ export function QuincenasPage() {
       return { debt, outstandingCents: Math.max(0, debt.initialAmountCents - paid) }
     })
     .filter((item) => item.outstandingCents > 0)
+
+  useEffect(() => {
+    ensurePhase4Month(
+      { year: ref.year, month: ref.month },
+      { onError: () => undefined },
+    )
+  }, [ref.year, ref.month, ensurePhase4Month])
 
   const summary = useMemo(
     () =>
@@ -525,10 +544,12 @@ export function QuincenasPage() {
         <Card className="p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-sm font-medium">Distribución de este pago</p>
+              <p className="text-sm font-medium">Distribución de mi quincena</p>
               <p className="text-xs text-subtle">
                 {formatCOP(summary.totalReceivedCents)} recibidos ·{' '}
-                {formatCOP(summary.reservedCents)} reservados (obligaciones + reservas + ahorro)
+                {formatCOP(summary.reservedCents)} reservados ·{' '}
+                {formatCOP(summary.expensePaidCents)} pagados ·{' '}
+                {formatCOP(summary.availableCents)} libres para gastos personales
               </p>
             </div>
             {summary.availableCents < 0 && (
@@ -1026,9 +1047,28 @@ export function QuincenasPage() {
                   <span className="tabular font-medium">{formatCOP(summary.cardReserveCents)}</span>
                 </div>
                 <div className="flex justify-between gap-2 rounded-lg border border-border bg-surface/50 p-2.5">
-                  <span className="text-subtle">Deudas personales con vencimiento</span>
+                  <span className="text-subtle">Reserva automática de deudas</span>
                   <span className="tabular font-medium">{formatCOP(debtsDueCents)}</span>
                 </div>
+                {outstandingDebts.length > 0 ? (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] uppercase tracking-wide text-subtle">
+                      Deudas personales pendientes
+                    </p>
+                    {outstandingDebts.map(({ debt, outstandingCents }) => (
+                      <Link
+                        key={debt.id}
+                        to="/deudas"
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface/50 p-2.5 transition-colors hover:border-border-strong"
+                      >
+                        <span className="min-w-0 truncate">{debt.name}</span>
+                        <span className="tabular font-medium">{formatCOP(outstandingCents)}</span>
+                      </Link>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="pt-1 text-subtle">Sin deudas personales pendientes.</p>
+                )}
               </CardContent>
             </Card>
 

@@ -5,14 +5,11 @@ import {
   BarChart3,
   CalendarDays,
   CalendarRange,
-  ChartPie,
   CreditCard,
-  HandCoins,
   LayoutDashboard,
   PiggyBank,
   Repeat,
   Settings,
-  Target,
   Wallet,
   type LucideIcon,
 } from 'lucide-react'
@@ -29,7 +26,7 @@ export type NavSection = {
   items: NavItem[]
 }
 
-/** Seis apartados principales. Los subitems reutilizan las páginas existentes. */
+/** Apartados principales de la Fase 4: dinero real, quincena, tarjeta y control. */
 export const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Inicio',
@@ -44,32 +41,30 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: 'Planificación',
+    title: 'Mi quincena',
     items: [
       { to: '/quincenas', label: 'Mi quincena', icon: CalendarRange },
       { to: '/gastos-fijos', label: 'Gastos fijos', icon: Repeat },
-      { to: '/reservas', label: 'Reservas', icon: Target },
       { to: '/ahorros', label: 'Ahorro', icon: PiggyBank },
-      { to: '/presupuestos', label: 'Presupuestos', icon: ChartPie },
-      { to: '/calendario', label: 'Calendario', icon: CalendarDays },
     ],
   },
   {
-    title: 'Deudas',
-    items: [
-      { to: '/tarjeta', label: 'Tarjeta de crédito', icon: CreditCard },
-      { to: '/deudas', label: 'Deudas personales', icon: HandCoins },
-    ],
+    title: 'Tarjeta BBVA',
+    items: [{ to: '/tarjeta', label: 'Tarjeta BBVA', icon: CreditCard }],
   },
   {
     title: 'Estadísticas',
     items: [{ to: '/reportes', label: 'Estadísticas', icon: BarChart3 }],
   },
   {
+    title: 'Calendario',
+    items: [{ to: '/calendario', label: 'Calendario', icon: CalendarDays }],
+  },
+  {
     title: 'Configuración',
     items: [
       { to: '/cuentas', label: 'Cuentas', icon: Wallet },
-      { to: '/configuracion', label: 'Categorías y preferencias', icon: Settings },
+      { to: '/configuracion', label: 'Configuración', icon: Settings },
     ],
   },
 ]

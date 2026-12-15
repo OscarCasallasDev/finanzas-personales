@@ -10,7 +10,7 @@ export function Brand({ compact = false, className }: { compact?: boolean; class
       {!compact && (
         <div className="leading-tight">
           <p className="text-sm font-semibold tracking-tight">Finanzas</p>
-          <p className="text-[11px] text-subtle">Personales · COP</p>
+          <p className="text-[11px] text-subtle">Personales</p>
         </div>
       )}
     </div>

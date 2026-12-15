@@ -37,6 +37,7 @@ const userA = '11111111-1111-4111-8111-111111111111'
 const userB = '22222222-2222-4222-8222-222222222222'
 const userC = '33333333-3333-4333-8333-333333333333'
 const userD = '44444444-4444-4444-8444-444444444444'
+const userE = '55555555-5555-4555-8555-555555555555'
 
 try {
   await db.exec(`
@@ -76,7 +77,7 @@ try {
   if (policies !== 88) throw new Error(`Se esperaban 88 políticas y hay ${policies}`)
   ok('88 políticas RLS')
 
-  await db.exec(`insert into auth.users(id) values ('${userA}'), ('${userB}'), ('${userC}'), ('${userD}');`)
+  await db.exec(`insert into auth.users(id) values ('${userA}'), ('${userB}'), ('${userC}'), ('${userD}'), ('${userE}');`)
   const seededCategories = await count(
     `select count(*) from public.categories where user_id = '${userA}'`,
   )
@@ -608,6 +609,174 @@ try {
   const bLoanIncome = await count(`select count(*) from public.transactions where is_loan_income`)
   if (bReserves !== 0 || bLoanIncome !== 0) throw new Error('RLS de fase 3 filtró mal')
   ok('RLS de reservas y préstamos por identidad')
+
+  // -------------------------------------------------------------------
+  // Fase 4: configuración automática, cuentas, tarjeta y control real
+  // -------------------------------------------------------------------
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userE}', false); set role authenticated;`)
+  const phase4First = await count(`select public.bootstrap_phase4_data()`)
+  const phase4Second = await count(`select public.bootstrap_phase4_data()`)
+  if (phase4First !== 1 || phase4Second !== 0) {
+    throw new Error(`bootstrap fase 4 no idempotente: ${phase4First}/${phase4Second}`)
+  }
+  ok('bootstrap de fase 4 idempotente')
+
+  const phase4Accounts = await db.query(`select name from public.accounts order by name`)
+  const accountNames = phase4Accounts.rows.map((row) => row.name)
+  if (accountNames.join('|') !== ['BBVA', 'Bancolombia', 'Efectivo', 'Nequi', 'X'].sort().join('|')) {
+    throw new Error(`cuentas fase 4 inesperadas: ${accountNames.join(', ')}`)
+  }
+  ok('cuentas personales configuradas', accountNames.join(', '))
+
+  const phase4Fixed = await db.query(`
+    select r.name, r.expected_amount, r.due_day, r.pay_period
+    from public.recurring_expenses r order by r.name
+  `)
+  const fixedMap = new Map(
+    phase4Fixed.rows.map((row) => [
+      row.name,
+      { amount: Number(row.expected_amount), dueDay: Number(row.due_day), period: row.pay_period },
+    ]),
+  )
+  const expectedFixed = [
+    ['ChatGPT', 21000, 2, 'end'],
+    ['Gimnasio', 70000, 2, 'end'],
+    ['OpenCode', 36000, 1, 'mid'],
+    ['Movistar', 48900, 7, 'mid'],
+    ['Google One', 8900, 13, 'end'],
+    ['Spotify', 13000, 24, 'mid'],
+  ]
+  for (const [name, amount, dueDay, period] of expectedFixed) {
+    const row = fixedMap.get(name)
+    if (!row || row.amount !== amount || row.dueDay !== dueDay || row.period !== period) {
+      throw new Error(`gasto fijo inesperado: ${name}`)
+    }
+  }
+  if (phase4Fixed.rows.length !== 6) throw new Error(`gastos fijos: ${phase4Fixed.rows.length}`)
+  ok('seis gastos fijos con valores y quincenas', 'total 15/30 = 97.900 / 99.900')
+
+  const phase4Card = (await db.query(`
+    select statement_day, payment_due_day, statement_confirmed, payment_due_confirmed,
+           previous_statement_date, previous_payment_due_date, name, issuer, brand
+    from public.credit_cards
+  `)).rows[0]
+  if (
+    !phase4Card ||
+    Number(phase4Card.statement_day) !== 30 ||
+    Number(phase4Card.payment_due_day) !== 15 ||
+    !phase4Card.statement_confirmed ||
+    !phase4Card.payment_due_confirmed ||
+    phase4Card.name !== 'BBVA Mastercard Gold' ||
+    phase4Card.issuer !== 'BBVA' ||
+    phase4Card.brand !== 'Mastercard'
+  ) {
+    throw new Error('configuración de tarjeta BBVA incorrecta')
+  }
+  const phase4Rate = (await db.query(`
+    select monthly_rate, annual_effective_rate, is_confirmed from public.card_interest_rates
+  `)).rows[0]
+  if (
+    Number(phase4Rate.monthly_rate) !== 2.16 ||
+    Number(phase4Rate.annual_effective_rate) !== 29.24 ||
+    !phase4Rate.is_confirmed
+  ) {
+    throw new Error('tasa de tarjeta incorrecta')
+  }
+  const phase4Purchases = await db.query(`
+    select name, capital, installments, purchase_date, first_statement_date, bank_installment_amount
+    from public.card_purchases order by name
+  `)
+  const purchaseMap = new Map(
+    phase4Purchases.rows.map((row) => [row.name, row]),
+  )
+  if (
+    phase4Purchases.rows.length !== 3 ||
+    Number(purchaseMap.get('Boletas Ticketmaster').capital) !== 776500 ||
+    Number(purchaseMap.get('Comida La Capilla').capital) !== 253000 ||
+    Number(purchaseMap.get('Gasolina').capital) !== 47656 ||
+    Number(purchaseMap.get('Gasolina').bank_installment_amount) !== 11914
+  ) {
+    throw new Error('compras de tarjeta incorrectas')
+  }
+  const phase4Capital = await count(`select coalesce(sum(capital), 0) from public.card_purchases`)
+  if (phase4Capital !== 1_077_156) throw new Error(`capital tarjeta fase 4: ${phase4Capital}`)
+  ok('tarjeta BBVA con tasa 2,16% y tres compras exactas', 'capital 1.077.156')
+
+  const phase4Income = await count(`
+    select count(*) from public.transactions
+    where type = 'income' and status = 'settled' and amount = 652000 and date = '2026-12-15'
+  `)
+  const phase4Google = await count(`
+    select count(*) from public.transactions
+    where type = 'expense' and status = 'settled' and amount = 8900 and date = '2026-12-15'
+      and name = 'Google One'
+  `)
+  if (phase4Income !== 1) throw new Error(`ingreso 652000: ${phase4Income}`)
+  if (phase4Google !== 1) throw new Error(`Google One: ${phase4Google}`)
+  const phase4GooglePending = await count(`
+    select count(*) from public.transactions
+    where name = 'Google One' and status = 'pending' and due_date = '2026-12-13'
+  `)
+  if (phase4GooglePending !== 0) throw new Error('Google One quedó pendiente por duplicado')
+  ok('ingreso del 15/12 y Google One pagado sin duplicar')
+
+  const phase4Debt = await db.query(`select name, initial_amount from public.debts`)
+  if (
+    phase4Debt.rows.length !== 1 ||
+    phase4Debt.rows[0].name !== 'Persona J' ||
+    Number(phase4Debt.rows[0].initial_amount) !== 100000
+  ) {
+    throw new Error('deuda personal fase 4 incorrecta')
+  }
+  ok('única deuda personal: Persona J por 100.000')
+
+  const phase4Target = (await db.query(`
+    select id, target_amount, kind, due_date from public.reserve_targets where kind = 'card'
+  `)).rows[0]
+  const phase4Allocations = await db.query(
+    `select period, amount from public.reserve_allocations where target_id = $1 order by period`,
+    [phase4Target.id],
+  )
+  const phase4Reserved = Number(phase4Target.target_amount)
+  const phase4Allocated = phase4Allocations.rows.reduce((total, row) => total + Number(row.amount), 0)
+  if (phase4Reserved !== 215197 || phase4Allocated !== 215197 || phase4Allocations.rows.length !== 2) {
+    throw new Error(`reserva de tarjeta: ${phase4Reserved}/${phase4Allocated}`)
+  }
+  ok('reserva de enero repartida entre dos quincenas', '107.599 + 107.598')
+
+  const phase4GasBudgets = await db.query(`
+    select b.year, b.month, b.amount,
+           (select coalesce(sum(a.amount), 0) from public.budget_allocations a where a.budget_id = b.id) as allocated
+    from public.budgets b
+    join public.categories c on c.id = b.category_id
+    where c.name = 'Gasolina'
+    order by b.year, b.month
+  `)
+  if (
+    phase4GasBudgets.rows.length !== 2 ||
+    phase4GasBudgets.rows.some(
+      (row) => Number(row.amount) !== 136000 || Number(row.allocated) !== 136000,
+    )
+  ) {
+    throw new Error('presupuesto de gasolina incorrecto')
+  }
+  ok('gasolina 68.000 por quincena', '2 meses configurados')
+
+  const pendingBefore = await count(`select count(*) from public.transactions where status = 'pending'`)
+  const generatedAgain = await count(`select public.ensure_phase4_month(2026, 12)`)
+  const pendingAfter = await count(`select count(*) from public.transactions where status = 'pending'`)
+  if (pendingBefore === 0 || generatedAgain !== 0 || pendingBefore !== pendingAfter) {
+    throw new Error(`obligaciones fase 4 duplicadas: ${pendingBefore}/${generatedAgain}/${pendingAfter}`)
+  }
+  ok('obligaciones mensuales generadas sin duplicados', `${pendingBefore} pendientes`)
+
+  await db.exec(`reset role; select set_config('request.jwt.claim.sub', '${userB}', false); set role authenticated;`)
+  const bPhase4Tx = await count(`select count(*) from public.transactions`)
+  const bPhase4Reserves = await count(`select count(*) from public.reserve_targets`)
+  if (bPhase4Tx !== 0 || bPhase4Reserves !== 0) {
+    throw new Error('RLS de fase 4 filtró mal')
+  }
+  ok('RLS de fase 4 por identidad')
 } catch (error) {
   console.error('ERROR FATAL:', error.message)
   results.push({ name: 'ejecución', pass: false, detail: error.message })

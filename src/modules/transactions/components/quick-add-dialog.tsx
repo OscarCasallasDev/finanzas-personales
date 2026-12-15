@@ -253,6 +253,7 @@ export function QuickAddDialog({
         toast.success('Ingreso guardado.')
       }
       onOpenChange(false)
+      if (values.incomeKind === 'salary') navigate('/quincenas')
     } catch (error) {
       toast.error(toErrorMessage(error))
     }

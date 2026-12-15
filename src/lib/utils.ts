@@ -60,14 +60,14 @@ export function toErrorMessage(error: unknown): string {
         break
     }
 
-    if (error.message?.includes('Anonymous sign-ins are disabled')) {
-      return 'La autenticación anónima está desactivada en Supabase. Actívala en Authentication → Providers → Anonymous.'
+    if (error.message?.includes('Invalid login credentials')) {
+      return 'Usuario o contraseña incorrectos.'
     }
     if (error.message?.includes('Failed to fetch') || error.message?.includes('NetworkError')) {
       return 'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.'
     }
     if (error.message?.includes('JWT')) {
-      return 'La sesión expiró. Recarga la página para iniciar una nueva sesión anónima.'
+      return 'La sesión expiró. Inicia sesión de nuevo.'
     }
   }
 

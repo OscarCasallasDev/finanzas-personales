@@ -1,7 +1,9 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, Link, useLocation, useOutletContext } from 'react-router-dom'
 import { Plus, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { useProfile } from '@/hooks/use-profile'
+import { useBootstrapPhase4Data } from '@/hooks/use-seed'
 import {
   QuickAddDialog,
   type QuickTab,
@@ -22,6 +24,16 @@ export function AppShell() {
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [quickAddTab, setQuickAddTab] = useState<QuickTab>('expense')
   const location = useLocation()
+  const profileQuery = useProfile()
+  const { mutate: bootstrapPhase4 } = useBootstrapPhase4Data()
+  const bootstrapAttempted = useRef(false)
+
+  useEffect(() => {
+    if (!profileQuery.data || profileQuery.data.phase4SeededAt) return
+    if (bootstrapAttempted.current) return
+    bootstrapAttempted.current = true
+    bootstrapPhase4(undefined, { onError: () => undefined })
+  }, [profileQuery.data, bootstrapPhase4])
 
   const openQuickAdd = useCallback((tab: QuickTab = 'expense') => {
     setQuickAddTab(tab)

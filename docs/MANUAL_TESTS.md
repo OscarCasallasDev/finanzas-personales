@@ -1,28 +1,33 @@
 # Checklist de pruebas manuales contra Supabase
 
-Estas pruebas requieren un proyecto Supabase real con la migración aplicada y la
-autenticación anónima habilitada. No se ejecutaron en este entorno por no disponer de
-credenciales. Marca cada punto solo cuando lo hayas verificado.
+Estas pruebas requieren un proyecto Supabase real con las migraciones aplicadas y la cuenta
+del propietario (`Oscar Casallas`) configurada. No se ejecutaron en este entorno por no
+disponer de credenciales del propietario ni secretos administrativos. Marca cada punto solo
+cuando lo hayas verificado.
 
-> Antes de empezar, `npm run test:sql` ejecuta las mismas migraciones en un PostgreSQL
-> embebido (PGlite) y ya valida RLS, RPC, triggers, seed idempotente, quincenas y tarjeta
-> (39 comprobaciones). Ese test usa stubs de `auth.uid()` y roles; **no** reemplaza la
-> verificación de la autenticación anónima real, el hosting de Supabase ni el comportamiento
-> entre navegadores.
+> Antes de empezar, `npm run test:sql` ejecuta las cuatro migraciones reales en PostgreSQL
+> embebido (PGlite) y valida RLS, RPC, triggers, seeds idempotentes, quincenas, tarjeta y
+> bootstrap de Fase 4 (60 comprobaciones). Es una aproximación local: **no** reemplaza la
+> verificación de Auth real, la conversión de la identidad anónima, el hosting de Supabase ni
+> el comportamiento entre dispositivos.
 
 ## 0. Preparación
 
 ```bash
-npm run check:supabase
+# Variables solo en el entorno local; nunca en el repositorio ni en el frontend.
+FINANZAS_PASSWORD=... npm run check:supabase
 npm run dev
 ```
 
-- [ ] `npm run check:supabase` confirma sesión anónima, lectura de tablas y RPC.
-- [ ] La app abre directamente en el dashboard sin pedir login.
-- [ ] En DevTools → Application → Local Storage existe `finanzas-personales-auth`.
-- [ ] En Supabase, `Authentication → Users` muestra un usuario anónimo.
-- [ ] En `Table Editor`, `categories` tiene las categorías iniciales y `accounts` la cuenta
-      “Efectivo” para ese usuario.
+- [ ] La app muestra la pantalla de acceso con usuario, contraseña e Ingresar (sin registro).
+- [ ] `npm run check:supabase` confirma sesión autenticada, lecturas de tablas/RPC y esquema
+      de Fase 4.
+- [ ] En DevTools → Application → Local Storage existe `finanzas-personales-auth` con la
+      sesión del propietario (nunca contraseñas).
+- [ ] En Supabase, `Authentication → Users` aparece `Oscar Casallas` como cuenta permanente
+      con el mismo UUID que tenía la identidad anónima del celular.
+- [ ] En `Table Editor`, `profiles.phase4_seeded_at` está marcado y `accounts` contiene X,
+      Nequi, Bancolombia, BBVA y Efectivo.
 
 Verificación SQL de RLS:
 
@@ -258,4 +263,89 @@ desactivados; no se considera verificada la fase 3 hasta aplicarla.
   desplegables no tapan el botón de guardar.
 - [ ] **Persistencia**: recarga tras cada operación; los datos siguen en Supabase y no hay
   duplicados en reservas, obligaciones ni movimientos.
+
+## 16. Fase 4: autenticación, control real y sincronización
+
+Aplica `supabase/migrations/20261215120000_phase4_control_real.sql` (incremental, no borra
+datos). Si la cuenta aún no existe, usa el flujo de conversión desde el celular o
+`npm run setup:owner` con secretos administrativos locales.
+
+### Autenticación y migración de identidad
+
+- [ ] Antes de aplicar la migración, anota el UUID y el número de movimientos de la identidad
+      anónima del celular.
+- [ ] Inicia sesión en el celular con usuario `Oscar Casallas` y una contraseña nueva. Se
+      convierte la identidad anónima en permanente conservando UUID y movimientos.
+- [ ] Cierra sesión y vuelve a entrar: la sesión persiste tras recargar.
+- [ ] Desde el computador inicia sesión con el mismo usuario y contraseña: aparecen los
+      mismos ingresos, gastos, cuentas, transferencias, tarjeta, reservas, ahorro y
+      estadísticas; no se muestra el formulario de configuración inicial.
+- [ ] Registra un gasto en el celular y verifica que aparece en el computador al enfocar o en
+      máximo 60 segundos; realiza una transferencia en el computador y verifica el celular.
+- [ ] Cambia la contraseña desde Configuración y comprueba que la nueva funciona.
+- [ ] Comprueba que Configuración no muestra PWA, identidad anónima, UUID, RLS, COP, zona
+      horaria, respaldos ni textos técnicos.
+- [ ] Intenta registrarte o crear otra cuenta: no existe esa opción.
+
+### Datos y finanzas
+
+- [ ] Tras el primer login, `bootstrap_phase4_data` se ejecutó una sola vez; recargar no
+      duplica filas.
+- [ ] Existe el ingreso real del 15/12/2026 por $652.000 y el saldo de la cuenta receptora
+      aumentó.
+- [ ] Se conservaron los pagos existentes (mamá $50.000, Andrés $20.000, Sharon $65.000,
+      Movistar $48.900) y existe Google One pagado el 15/12/2026 por $8.900, sin duplicados.
+- [ ] No aparecen deudas de mamá/Andrés como pendientes si su pago ya existe; la única deuda
+      personal pendiente es Persona J por $100.000 (visible en Mi quincena).
+- [ ] Cuentas X, Nequi, Bancolombia, BBVA y Efectivo muestran saldos derivados de movimientos;
+      una transferencia entre cuentas (ej. Nequi → Bancolombia $100.000) mueve ambos saldos y
+      no altera el patrimonio ni aparece como ingreso/gasto.
+- [ ] Gastos fijos: ChatGPT $21.000 (día 2), Gimnasio $70.000 (día 2), OpenCode $36.000
+      (día 1), Movistar $48.900 (día 7), Google One $8.900 (día 13) y Spotify $13.000
+      (día 24). Se pueden editar y generan obligaciones pendientes sin duplicarse.
+- [ ] Quincena del 15 suma $97.900 de gastos fijos; fin de mes suma $99.900. Con tarjeta
+      ($105.000 de referencia) y gasolina ($68.000) la distribución total es $270.900 y
+      $272.900 respectivamente.
+- [ ] Gasolina muestra presupuesto de $68.000 por quincena; al registrar una compra de
+      gasolina el restante baja y no se crea un gasto automático de $68.000.
+- [ ] Registrar un ingreso de salario navega a “Distribución de mi quincena” con recibido,
+      reservado, pagado y dinero libre; las obligaciones futuras no generan saldo negativo
+      artificial ni ingresos automáticos.
+- [ ] Ahorro: registrar un aporte manual (ej. $50.000 o $25.000) sin porcentaje obligatorio;
+      se muestra separado del dinero libre. Transferir a una cuenta de ahorro propia no es
+      gasto.
+- [ ] Calendario muestra gastos fijos, tarjeta, gasolina/deudas programadas y quincenas;
+      distingue pagado, pendiente, reservado y vencido; al abrir un evento pendiente se puede
+      marcar como pagado sin crear un segundo movimiento.
+
+### Tarjeta BBVA
+
+- [ ] Tarjeta “BBVA Mastercard Gold”, BBVA/Mastercard, corte 30, pago 15, corte anterior
+      30/11/2026, límite anterior 15/12/2026, próxima corte 30/12/2026 y próximo límite
+      15/01/2027; tasa 2,16% mensual / 29,24% E.A.
+- [ ] Compras: Boletas Ticketmaster $776.500/6 (07/12/2026), Comida La Capilla $253.000/5
+      (11/12/2026) y Gasolina $47.656/4 (11/12/2026). Capital total $1.077.156; gasolina usa
+      $47.656 y no $47.800/$12.000.
+- [ ] Proyección estimada de 6 meses: $215.197, $211.052, $206.907, $202.760, $186.701,
+      $132.210 (diferencias de ±1 peso por redondeo); intereses $77.671; total $1.154.827.
+      Debe indicarse que es estimación matemática y no valor certificado por BBVA.
+- [ ] Reserva de enero 2027: objetivo $215.197, asignaciones $107.599 (15/12) y $107.598
+      (fin de mes). Al completarse muestra “Pago de enero completamente reservado” sin marcar
+      la tarjeta como pagada.
+- [ ] Registrar un pago real crea un gasto y reduce solo el capital; registrar una cuota real
+      del extracto prevalece sobre la proyección sin duplicar intereses/capital.
+
+### Estadísticas e interfaz
+
+- [ ] Estadísticas muestra grupos Suscripciones, Salud y gimnasio, Alimentación, Gasolina y
+      transporte, Gastos personales, Deudas y Otros gastos con importe, % sobre ingresos
+      reales, comparación mensual y entre quincenas. Suscripciones de diciembre con ChatGPT,
+      OpenCode, Spotify y Google One suma $78.900 y el % se calcula sobre ingresos reales.
+- [ ] Reservas y gastos pendientes no cuentan como gasto realizado; transferencias no son
+      ingreso/gasto; el capital de tarjeta no se mezcla con compras ya contabilizadas.
+- [ ] Alertas de presupuesto de gastos personales muestran 80–90 % y dinero restante.
+- [ ] Revisa Android (360–430 px) y escritorio: login, Inicio, Movimientos, Mi quincena,
+      Tarjeta BBVA, Estadísticas, Calendario y Configuración sin errores de consola ni
+      problemas de persistencia.
+- [ ] Comprueba el deployment de Vercel con las variables públicas y el login del propietario.
 

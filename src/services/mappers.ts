@@ -223,6 +223,8 @@ export function toCreditCard(row: CreditCardRow): CreditCard {
     paymentDueDay: row.payment_due_day,
     statementConfirmed: row.statement_confirmed,
     paymentDueConfirmed: row.payment_due_confirmed,
+    previousStatementDate: row.previous_statement_date ?? null,
+    previousPaymentDueDate: row.previous_payment_due_date ?? null,
     isActive: row.is_active,
     createdAt: row.created_at,
   }

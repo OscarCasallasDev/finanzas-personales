@@ -14,6 +14,7 @@ import { CalendarDays } from 'lucide-react'
 import { PageHeader } from '@/components/shared/page-header'
 import { PeriodSelector } from '@/components/shared/period-selector'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Select,
@@ -47,6 +48,8 @@ import { PAY_PERIOD_LABELS } from '@/domain/pay-periods'
 import { formatDate, formatDateShort, todayISO } from '@/lib/dates'
 import { formatCOP, sumCents } from '@/lib/money'
 import { cn, toErrorMessage } from '@/lib/utils'
+import { ObligationPaymentDialog } from '@/modules/expenses/components/obligation-payment-dialog'
+import type { Transaction } from '@/types/domain'
 
 const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
 
@@ -58,11 +61,22 @@ const TYPE_STYLES: Record<CalendarEventType, { dot: string; chip: string; badge:
   savings: { dot: 'bg-primary', chip: 'bg-primary/10 text-primary', badge: 'default' },
 }
 
+function statusBadgeVariant(
+  status: CalendarEvent['status'],
+): 'income' | 'expense' | 'warning' | 'info' | 'muted' {
+  if (status === 'paid') return 'income'
+  if (status === 'overdue') return 'expense'
+  if (status === 'reserved') return 'info'
+  if (status === 'pending') return 'warning'
+  return 'muted'
+}
+
 export function FinancialCalendarPage() {
   const { period } = usePeriod()
   const [typeFilter, setTypeFilter] = useState<'all' | CalendarEventType>('all')
   const [periodFilter, setPeriodFilter] = useState<'all' | 'mid' | 'end'>('all')
   const [selectedDate, setSelectedDate] = useState(todayISO())
+  const [paymentTransaction, setPaymentTransaction] = useState<Transaction | null>(null)
 
   const transactionsQuery = useTransactions()
   const schedulesQuery = useIncomeSchedules()
@@ -170,6 +184,11 @@ export function FinancialCalendarPage() {
   }, [period.year, period.month])
 
   const selectedEvents = eventsByDate.get(selectedDate) ?? []
+  const transactionForEvent = (event: CalendarEvent): Transaction | undefined => {
+    if (!event.id.startsWith('tx-')) return undefined
+    const id = event.id.slice(3)
+    return transactions.find((transaction) => transaction.id === id)
+  }
   const totals = {
     income: sumCents(filteredEvents.filter((event) => event.type === 'income').map((event) => event.amountCents)),
     expense: sumCents(filteredEvents.filter((event) => event.type === 'expense').map((event) => event.amountCents)),
@@ -338,7 +357,7 @@ export function FinancialCalendarPage() {
                           {event.detail ? ` · ${event.detail}` : ''}
                         </p>
                       </div>
-                      <Badge variant={TYPE_STYLES[event.type].badge}>
+                      <Badge variant={statusBadgeVariant(event.status)}>
                         {CALENDAR_STATUS_LABELS[event.status]}
                       </Badge>
                     </div>
@@ -348,6 +367,26 @@ export function FinancialCalendarPage() {
                       </span>
                       <span className="tabular font-semibold">{formatCOP(event.amountCents)}</span>
                     </div>
+                    {(() => {
+                      const transaction = transactionForEvent(event)
+                      if (
+                        !transaction ||
+                        transaction.type !== 'expense' ||
+                        transaction.status !== 'pending'
+                      ) {
+                        return null
+                      }
+                      return (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="mt-2 w-full"
+                          onClick={() => setPaymentTransaction(transaction)}
+                        >
+                          Marcar como pagado
+                        </Button>
+                      )
+                    })()}
                   </div>
                 ))}
               </div>
@@ -388,7 +427,9 @@ export function FinancialCalendarPage() {
                       {formatDate(event.date, 'd MMM')} · {PAY_PERIOD_LABELS[event.period.period]}
                     </p>
                   </div>
-                  <Badge variant={TYPE_STYLES[event.type].badge}>{CALENDAR_STATUS_LABELS[event.status]}</Badge>
+                  <Badge variant={statusBadgeVariant(event.status)}>
+                    {CALENDAR_STATUS_LABELS[event.status]}
+                  </Badge>
                   <span className="tabular text-sm font-medium">{formatCOP(event.amountCents)}</span>
                 </div>
               ))}
@@ -396,6 +437,12 @@ export function FinancialCalendarPage() {
           )}
         </CardContent>
       </Card>
+
+      <ObligationPaymentDialog
+        open={paymentTransaction !== null}
+        onOpenChange={(open) => !open && setPaymentTransaction(null)}
+        transaction={paymentTransaction}
+      />
     </>
   )
 }

@@ -196,6 +196,8 @@ export type CreditCard = {
   paymentDueDay: number | null
   statementConfirmed: boolean
   paymentDueConfirmed: boolean
+  previousStatementDate: ISODate | null
+  previousPaymentDueDate: ISODate | null
   isActive: boolean
   createdAt: string
 }

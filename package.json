@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:sql": "node scripts/validate-sql.mjs",
     "test:watch": "vitest",
-    "check:supabase": "node scripts/check-supabase.mjs"
+    "check:supabase": "node scripts/check-supabase.mjs",
+    "setup:owner": "node scripts/setup-owner.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

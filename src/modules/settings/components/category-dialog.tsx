@@ -136,7 +136,7 @@ export function CategoryDialog({
           </FormField>
 
           <FormField
-            label="Clasificación 50/30/20"
+            label="Clasificación"
             htmlFor="category-bucket"
             error={form.formState.errors.bucket?.message}
           >

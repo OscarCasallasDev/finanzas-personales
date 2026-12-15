@@ -66,13 +66,13 @@ export function Sidebar({ onQuickAdd }: { onQuickAdd: () => void }) {
             Datos privados
           </p>
           <p className="mt-1 text-[11px] leading-relaxed text-subtle">
-            Protegidos con RLS y una identidad anónima guardada en este navegador.
+            Tus datos se guardan y sincronizan entre tus dispositivos.
           </p>
           <Link
             to="/configuracion"
             className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
           >
-            Respaldo y exportación
+            Configuración
             <ArrowUpRight className="size-3" />
           </Link>
         </div>

@@ -69,7 +69,7 @@ import {
 } from '@/domain/credit-card'
 import { buildReserveProgress } from '@/domain/reserves'
 import { payPeriodLabel } from '@/domain/pay-periods'
-import { addMonthsToPeriod, currentPeriod, formatDateShort, periodLabel, todayISO } from '@/lib/dates'
+import { addMonthsToPeriod, currentPeriod, formatDateShort, MONTH_LABELS, periodLabel, todayISO } from '@/lib/dates'
 import {
   formatCentsForInput,
   formatCOP,
@@ -220,7 +220,7 @@ export function CreditCardPage() {
   if (loading) {
     return (
       <>
-        <PageHeader title="Tarjeta de crédito" description="Saldo, próximo pago y reserva de tu tarjeta." />
+        <PageHeader title="Tarjeta BBVA" description="Compras, cuotas, pagos y reserva de tu tarjeta." />
         <LoadingBlock />
       </>
     )
@@ -229,7 +229,7 @@ export function CreditCardPage() {
   if (error) {
     return (
       <>
-        <PageHeader title="Tarjeta de crédito" description="Saldo, próximo pago y reserva de tu tarjeta." />
+        <PageHeader title="Tarjeta BBVA" description="Compras, cuotas, pagos y reserva de tu tarjeta." />
         <ErrorState
           message={toErrorMessage(error)}
           onRetry={() => {
@@ -292,8 +292,8 @@ export function CreditCardPage() {
   return (
     <>
       <PageHeader
-        title="Tarjeta de crédito"
-        description="Saldo, próximo pago y reserva de tu tarjeta."
+        title="Tarjeta BBVA"
+        description="Compras, cuotas, pagos y reserva de tu tarjeta."
         actions={
           card ? (
             <>
@@ -347,15 +347,8 @@ export function CreditCardPage() {
         <EmptyState
           icon={CreditCardIcon}
           title="Aún no tienes una tarjeta registrada"
-          description="Crea la tarjeta BBVA o carga los datos iniciales desde Configuración."
-          action={
-            <div className="flex gap-2">
-              <Button onClick={openNewCard}>Crear tarjeta</Button>
-              <Button variant="secondary" asChild>
-                <Link to="/configuracion">Cargar datos iniciales</Link>
-              </Button>
-            </div>
-          }
+          description="Registra tu tarjeta para controlar compras, cuotas y pagos."
+          action={<Button onClick={openNewCard}>Crear tarjeta</Button>}
         />
       ) : (
         <div className="space-y-4">
@@ -422,6 +415,12 @@ export function CreditCardPage() {
                       Pago {card.paymentDueDay ? `día ${card.paymentDueDay}` : 'pendiente'}
                       {card.paymentDueConfirmed ? ' · confirmado' : ' · por confirmar'}
                     </Badge>
+                    {card.previousStatementDate && card.previousPaymentDueDate && (
+                      <Badge variant="outline">
+                        Corte anterior {formatDateShort(card.previousStatementDate)} · límite{' '}
+                        {formatDateShort(card.previousPaymentDueDate)}
+                      </Badge>
+                    )}
                     {latestRate && (
                       <Badge variant={latestRate.isConfirmed ? 'income' : 'outline'}>
                         {latestRate.monthlyRate}% mensual
@@ -552,6 +551,15 @@ export function CreditCardPage() {
                       cardReserveProgress.remainingCents === 0 ? 'bg-income' : 'bg-primary'
                     }
                   />
+                  {cardReserveProgress.remainingCents === 0 && (
+                    <p className="rounded-xl border border-income/30 bg-income/10 px-3 py-2 text-xs font-medium text-income">
+                      Pago
+                      {cardReserveProgress.target.dueDate
+                        ? ` de ${MONTH_LABELS[Number(cardReserveProgress.target.dueDate.slice(5, 7)) - 1].toLowerCase()}`
+                        : ''}{' '}
+                      completamente reservado.
+                    </p>
+                  )}
                   {cardReserveProgress.allocations.length > 0 && (
                     <ul className="space-y-1 rounded-xl border border-border bg-surface/50 p-2.5 text-[11px]">
                       {cardReserveProgress.allocations.map((allocation) => (

@@ -4,6 +4,7 @@ import {
   buildAmortizationSchedule,
   buildCardScheduleRows,
   buildCardSummary,
+  buildFixedPrincipalSchedule,
   cardOutstanding,
   cardPeriodReserve,
   computeDueDate,
@@ -31,6 +32,8 @@ function makeCard(overrides: Partial<CreditCard> = {}): CreditCard {
     paymentDueDay: 15,
     statementConfirmed: false,
     paymentDueConfirmed: false,
+    previousStatementDate: null,
+    previousPaymentDueDate: null,
     isActive: true,
     createdAt: '2026-12-01T00:00:00.000Z',
     ...overrides,
@@ -41,11 +44,11 @@ function makeRate(overrides: Partial<CardInterestRate> = {}): CardInterestRate {
   return {
     id: 'rate-1',
     cardId: 'card-1',
-    monthlyRate: 2.1,
-    annualEffectiveRate: 28.31,
+    monthlyRate: 2.16,
+    annualEffectiveRate: 29.24,
     effectiveFrom: '2026-11-01',
-    source: 'Tarifario estimado',
-    isConfirmed: false,
+    source: 'BBVA Mastercard Gold · configuración inicial',
+    isConfirmed: true,
     ...overrides,
   }
 }
@@ -103,11 +106,11 @@ const seededPurchases = [
   makePurchase({ id: 'p-boletas', name: 'Boletas', capitalCents: COP(776_500), installments: 6 }),
   makePurchase({
     id: 'p-capilla',
-    name: 'Restaurante La Capilla',
+    name: 'Comida La Capilla',
     capitalCents: COP(253_000),
     installments: 5,
   }),
-  makePurchase({ id: 'p-gasolina', name: 'Gasolina', capitalCents: COP(47_800), installments: 4 }),
+  makePurchase({ id: 'p-gasolina', name: 'Gasolina', capitalCents: COP(47_656), installments: 4 }),
 ]
 
 describe('Amortización de tarjeta', () => {
@@ -134,7 +137,16 @@ describe('Amortización de tarjeta', () => {
     expect(rows.at(-1)?.balanceCents).toBe(0)
   })
 
-  it('reproduce aproximadamente la proyección histórica de referencia', () => {
+  it('proyecta con capital fijo e interés sobre saldo pendiente', () => {
+    const rows = buildFixedPrincipalSchedule(COP(776_500), 6, 2.16)
+    expect(rows).toHaveLength(6)
+    expect(rows.reduce((total, row) => total + row.principalCents, 0)).toBe(COP(776_500))
+    expect(rows[0]?.principalCents).toBe(COP(129_417))
+    expect(rows[5]?.principalCents).toBe(COP(129_415))
+    expect(rows.at(-1)?.balanceCents).toBe(0)
+  })
+
+  it('reproduce la proyección de seis meses de BBVA (estimación matemática)', () => {
     const rows = buildCardScheduleRows({
       card: makeCard({ paymentDueDay: null }),
       purchases: seededPurchases,
@@ -143,13 +155,16 @@ describe('Amortización de tarjeta', () => {
     })
     const cycles = aggregateCardCycles(rows)
     expect(cycles).toHaveLength(6)
-    expect(cycles[0]?.estimatedTotalCents).toBeGreaterThan(COP(203_000))
-    expect(cycles[0]?.estimatedTotalCents).toBeLessThan(COP(208_000))
-    expect(cycles[4]?.estimatedTotalCents).toBeGreaterThan(COP(190_000))
-    expect(cycles[4]?.estimatedTotalCents).toBeLessThan(COP(196_000))
-    expect(cycles[5]?.estimatedTotalCents).toBeGreaterThan(COP(137_000))
-    expect(cycles[5]?.estimatedTotalCents).toBeLessThan(COP(141_000))
-    expect(cycles[5]?.estimatedInterestCents).toBeGreaterThan(0)
+    expect(cycles.map((cycle) => cycle.estimatedTotalCents / 100)).toEqual([
+      215_197, 211_052, 206_907, 202_760, 186_701, 132_210,
+    ])
+    const totalInterest = cycles.reduce((total, cycle) => total + cycle.estimatedInterestCents, 0)
+    const totalProjected = cycles.reduce((total, cycle) => total + cycle.estimatedTotalCents, 0)
+    expect(totalInterest).toBe(COP(77_671))
+    expect(totalProjected).toBe(COP(1_154_827))
+    expect(cycles.reduce((total, cycle) => total + cycle.estimatedPrincipalCents, 0)).toBe(
+      COP(1_077_156),
+    )
   })
 })
 
@@ -207,7 +222,7 @@ describe('Fechas y datos facturados de tarjeta', () => {
     const payments = [
       makePayment({ principalCents: COP(90_000), interestCents: COP(10_000), amountCents: COP(100_000) }),
     ]
-    expect(cardOutstanding(purchases, payments)).toBe(COP(987_300))
+    expect(cardOutstanding(purchases, payments)).toBe(COP(987_156))
   })
 
   it('reserva cuotas con vencimiento en la ventana quincenal', () => {
@@ -257,8 +272,8 @@ describe('Resumen y estrategias de pago', () => {
       payments: [makePayment({ principalCents: COP(100_000), amountCents: COP(110_000), interestCents: COP(10_000) })],
       today: '2027-01-01',
     })
-    expect(summary.totalCapitalCents).toBe(COP(1_077_300))
-    expect(summary.outstandingCents).toBe(COP(977_300))
+    expect(summary.totalCapitalCents).toBe(COP(1_077_156))
+    expect(summary.outstandingCents).toBe(COP(977_156))
     expect(summary.paidPrincipalCents).toBe(COP(100_000))
     expect(summary.progressPct).toBeCloseTo(9.28, 1)
     expect(summary.estimatedInterestRemainingCents).toBeGreaterThan(0)

@@ -1,7 +1,12 @@
+import { useEffect } from 'react'
 import { Route, Routes } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSession } from '@/hooks/use-session'
 import { PeriodProvider } from '@/hooks/use-period'
 import { supabaseConfig } from '@/lib/env'
+import { queryKeys } from '@/lib/query-keys'
+import { supabase } from '@/lib/supabase'
+import { LoginPage } from './login-page'
 import { toErrorMessage } from '@/lib/utils'
 import { AppShell } from '@/components/layout/app-shell'
 import { AccountsPage } from '@/modules/accounts/pages/accounts-page'
@@ -25,6 +30,16 @@ import { FatalErrorScreen, SplashScreen } from './splash'
 
 function AuthenticatedApp() {
   const session = useSession()
+  const queryClient = useQueryClient()
+
+  useEffect(() => {
+    if (!supabase) return
+    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (nextSession?.user.is_anonymous) return
+      queryClient.setQueryData(queryKeys.session, nextSession)
+    })
+    return () => data.subscription.unsubscribe()
+  }, [queryClient])
 
   if (session.isPending) return <SplashScreen />
 
@@ -36,6 +51,8 @@ function AuthenticatedApp() {
       />
     )
   }
+
+  if (!session.data) return <LoginPage />
 
   return (
     <PeriodProvider>

@@ -34,6 +34,22 @@ function classifyKey(value) {
   return 'formato desconocido'
 }
 
+function normalizeUsername(username) {
+  return String(username)
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+}
+
+function usernameToEmail(username, domain) {
+  const local = normalizeUsername(username)
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+  return `${local}@${domain}`
+}
+
 function sanitize(message, secrets) {
   let text = String(message ?? '')
   for (const secret of secrets) {
@@ -102,15 +118,28 @@ const client = createClient(url, anonKey, {
 })
 
 try {
-  let session = (await client.auth.getSession()).data.session
-  if (!session) {
-    const { data, error } = await client.auth.signInAnonymously()
-    if (error) throw error
-    session = data.session
+  const username = (process.env.FINANZAS_USERNAME || 'Oscar Casallas').trim()
+  const password = (process.env.FINANZAS_PASSWORD || process.env.OWNER_PASSWORD || '').trim()
+  const domain = (
+    process.env.VITE_AUTH_EMAIL_DOMAIN ||
+    fileEnv.VITE_AUTH_EMAIL_DOMAIN ||
+    'finanzas.local'
+  )
+    .trim()
+    .toLowerCase()
+  if (!password) {
+    check('Credenciales de verificación', false, 'define FINANZAS_PASSWORD en el entorno')
+    process.exit(1)
   }
-  if (!session?.user) throw new Error('Supabase no devolvió una sesión')
-
-  check('Sesión anónima', true, `is_anonymous=${String(session.user.is_anonymous ?? 'n/d')}`)
+  const { data: signInData, error: signInError } = await client.auth.signInWithPassword({
+    email: usernameToEmail(username, domain),
+    password,
+  })
+  if (signInError || !signInData.session?.user) {
+    throw new Error('No se pudo iniciar sesión con el usuario propietario')
+  }
+  const session = signInData.session
+  check('Sesión autenticada', !session.user.is_anonymous, `usuario=${username}`)
 
   const accounts = await client.from('accounts').select('id', { count: 'exact', head: true })
   if (accounts.error) throw accounts.error
@@ -298,21 +327,45 @@ try {
   )
   if (categoryDeleteRpcMissing) failed = true
 
+  const phase4Checks = [
+    ['columna profiles.phase4_seeded_at', () => client.from('profiles').select('phase4_seeded_at').limit(1)],
+    [
+      'columnas de historial de tarjeta',
+      () => client.from('credit_cards').select('previous_statement_date,previous_payment_due_date').limit(1),
+    ],
+  ]
+  const missingPhase4 = []
+  for (const [label, run] of phase4Checks) {
+    const result = await run()
+    if (result.error) missingPhase4.push(label)
+  }
+  const profileRow = await client.from('profiles').select('phase4_seeded_at').maybeSingle()
+  if (!profileRow.error && profileRow.data?.phase4_seeded_at) {
+    const bootstrapRpc = await client.rpc('bootstrap_phase4_data')
+    if (bootstrapRpc.error) missingPhase4.push('RPC bootstrap_phase4_data')
+  }
+  const ensureRpc = await client.rpc('ensure_phase4_month', { p_year: 0, p_month: 0 })
+  if (ensureRpc.error?.code === 'PGRST202') missingPhase4.push('RPC ensure_phase4_month')
+  check(
+    'Esquema de fase 4 completo',
+    missingPhase4.length === 0,
+    missingPhase4.length > 0
+      ? `faltan: ${missingPhase4.slice(0, 3).join(', ')}`
+      : 'control real disponible',
+  )
+  if (missingPhase4.length > 0) failed = true
+
   if ((categories.count ?? 0) === 0) {
     failed = true
     console.log(
-      'AVISO La identidad nueva no recibió las categorías iniciales. Revisa el trigger handle_new_user de la migración.',
+      'AVISO La cuenta del propietario no tiene las categorías iniciales. Revisa el trigger handle_new_user.',
     )
   }
   if ((accounts.count ?? 0) === 0) {
     failed = true
     console.log(
-      'AVISO La identidad nueva no recibió la cuenta inicial. Revisa el trigger handle_new_user de la migración.',
+      'AVISO La cuenta del propietario no tiene cuentas iniciales. Revisa el trigger handle_new_user.',
     )
-  }
-
-  if ((transactions.count ?? 0) !== 0) {
-    console.log('INFO La identidad de prueba no debería ver movimientos de otras identidades.')
   }
 
   console.log(failed ? '\nResultado: revisar los puntos marcados.' : '\nResultado: conexión y RLS verificadas.')

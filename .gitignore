@@ -8,6 +8,7 @@ dev-dist
 .DS_Store
 Thumbs.db
 coverage
+supabase/.temp
 .vscode/*
 !.vscode/extensions.json
 .idea

@@ -7,22 +7,17 @@ const STEPS = [
   {
     icon: Database,
     title: 'Crea un proyecto en Supabase',
-    body: 'Entra a supabase.com, crea un proyecto nuevo (plan gratuito) y guarda la contraseña de la base de datos. La región São Paulo suele tener menor latencia desde Colombia.',
-  },
-  {
-    icon: UserRoundCheck,
-    title: 'Habilita la autenticación anónima',
-    body: 'En el panel: Authentication → Providers → Anonymous → activa "Enable anonymous sign-ins" y guarda. La app crea la sesión sola, sin pantalla de login.',
+    body: 'Entra a supabase.com, crea un proyecto nuevo (plan gratuito) y guarda la contraseña de la base de datos.',
   },
   {
     icon: FileText,
-    title: 'Ejecuta la migración SQL',
-    body: 'Abre SQL Editor → New query, pega el contenido completo de supabase/migrations/20261201090000_init_finanzas.sql y pulsa Run. Esto crea tablas, RLS, funciones atómicas, categorías iniciales y la cuenta "Efectivo".',
+    title: 'Aplica las migraciones',
+    body: 'Ejecuta en orden los archivos de supabase/migrations/ con la CLI de Supabase o el SQL Editor. La migración de Fase 4 es incremental y conserva los movimientos existentes.',
   },
   {
     icon: KeyRound,
     title: 'Copia las credenciales públicas',
-    body: 'En Project Settings → API copia "Project URL" y la clave "anon public". Nunca uses ni expongas la clave service_role en el frontend.',
+    body: 'En Project Settings → API copia "Project URL" y la clave "anon public" (o publishable). Nunca uses ni expongas la clave service_role en el frontend.',
   },
   {
     icon: Terminal,
@@ -30,9 +25,14 @@ const STEPS = [
     body: 'Crea un archivo .env.local en la raíz del proyecto (puedes copiar .env.example) con las dos variables y reinicia el servidor.',
   },
   {
+    icon: UserRoundCheck,
+    title: 'Configura el propietario',
+    body: 'Crea el acceso de "Oscar Casallas" con Authentication → Users o ejecuta npm run setup:owner con los secretos administrativos solo en tu entorno local. No hay registro público.',
+  },
+  {
     icon: ShieldCheck,
     title: 'Verifica el acceso',
-    body: 'Recarga la aplicación. Se creará una identidad anónima persistente en este navegador y verás el dashboard vacío listo para registrar tus finanzas.',
+    body: 'Recarga la aplicación e ingresa con tu usuario y contraseña. Tus datos se sincronizan desde Supabase en todos tus dispositivos.',
   },
 ]
 
@@ -48,9 +48,8 @@ export function SetupScreen() {
             Conecta tu base de datos para empezar
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-muted">
-            La aplicación está implementada, pero faltan las credenciales de Supabase. No se
-            muestran datos de ejemplo ni se simula una conexión: hasta configurar el proyecto,
-            no hay persistencia disponible.
+            Faltan las credenciales públicas de Supabase. No se muestran datos de ejemplo ni se
+            simula una conexión.
           </p>
         </div>
 
@@ -85,16 +84,6 @@ VITE_SUPABASE_ANON_KEY=TU_CLAVE_ANON_PUBLICA`}</code>
               variables para Production y Preview, y vuelve a desplegar.
             </p>
           </div>
-        </Card>
-
-        <Card className="border-warning/25 bg-warning/[0.04] p-5">
-          <p className="text-sm font-medium text-warning">Importante sobre la identidad anónima</p>
-          <p className="mt-1 text-sm leading-relaxed text-muted">
-            La sesión anónima se guarda en el almacenamiento de este navegador. Si borras los
-            datos del sitio, usas modo incógnito o cambias de dispositivo, se crea otra identidad
-            y no verás los registros anteriores. Exporta un respaldo periódico desde
-            Configuración.
-          </p>
         </Card>
 
         <p className="pb-4 text-center text-xs text-subtle">
