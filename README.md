@@ -73,8 +73,13 @@ y las obligaciones recurrentes sin duplicar.
 npm run test:sql
 npx supabase login
 npx supabase link --project-ref TU_PROJECT_REF
-npx supabase db push
+npx supabase db push --remote
 ```
+
+> En Supabase CLI v3, `db push` sin `--remote` apunta a la base local (Docker). Si las
+> migraciones anteriores se aplicaron manualmente desde el SQL Editor, repara el historial
+> una sola vez con `npx supabase migration repair --remote --status applied <versiones>` y
+> verifica con `npx supabase migration list --remote`.
 
 ## Cuenta del propietario y migración de la identidad anónima
 

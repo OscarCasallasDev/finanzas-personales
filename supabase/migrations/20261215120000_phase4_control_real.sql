@@ -106,6 +106,7 @@ declare
   v_target uuid;
   v_tx_id uuid;
   v_card_has_payments boolean := false;
+  v_paid_tx uuid;
   v_due date;
   v_period_month date;
   v_period public.pay_period;
@@ -141,17 +142,18 @@ begin
     (v_user, 'Efectivo', 'cash', 0, v_today)
   on conflict (user_id, name) do nothing;
 
-  -- Cuenta por defecto: X si existe; si no, la más usada en movimientos reales.
-  select id into v_default_account
-  from public.accounts
-  where user_id = v_user and is_active and name = 'X'
+  -- Cuenta por defecto: la más usada en movimientos reales; si no hay
+  -- movimientos, X; si no, la primera cuenta activa.
+  select account_id into v_default_account
+  from public.transactions
+  where user_id = v_user
+  group by account_id
+  order by count(*) desc
   limit 1;
   if v_default_account is null then
-    select account_id into v_default_account
-    from public.transactions
-    where user_id = v_user
-    group by account_id
-    order by count(*) desc
+    select id into v_default_account
+    from public.accounts
+    where user_id = v_user and is_active and name = 'X'
     limit 1;
   end if;
   if v_default_account is null then
@@ -181,6 +183,10 @@ begin
 
   select id into v_health from public.categories
    where user_id = v_user and kind = 'expense' and name = 'Salud' limit 1;
+  if v_health is null then
+    select id into v_health from public.categories
+     where user_id = v_user and kind = 'expense' and name = 'Gimnasio' limit 1;
+  end if;
   if v_health is null then
     insert into public.categories (user_id, name, kind, bucket, color, is_default)
     values (v_user, 'Salud', 'expense', 'needs', '#fb7185', true)
@@ -247,6 +253,38 @@ begin
       v_google_recurring := v_recurring;
     end if;
 
+    -- Consolida obligaciones pendientes duplicadas de la misma plantilla y mes
+    -- (placeholders generados por versiones anteriores). Nunca toca movimientos
+    -- pagados ni registros vinculados a pagos/aportes.
+    delete from public.transactions
+    where id in (
+      select ranked.id
+      from (
+        select t2.id,
+               row_number() over (
+                 partition by date_trunc('month', coalesce(t2.due_date, t2.date))
+                 order by
+                   (extract(day from coalesce(t2.due_date, t2.date))::int = r.due_day) desc,
+                   t2.created_at asc,
+                   t2.id asc
+               ) as rn
+        from public.transactions t2
+        where t2.user_id = v_user
+          and t2.recurring_expense_id = v_recurring
+          and t2.status = 'pending'
+          and not exists (
+            select 1 from public.debt_payments dp where dp.transaction_id = t2.id
+          )
+          and not exists (
+            select 1 from public.savings_contributions sc where sc.transaction_id = t2.id
+          )
+          and not exists (
+            select 1 from public.card_payments cp where cp.transaction_id = t2.id
+          )
+      ) ranked
+      where ranked.rn > 1
+    );
+
     -- Actualiza en sitio las obligaciones pendientes generadas por la semilla
     -- anterior; no toca movimientos ya pagados ni crea duplicados.
     for tx in
@@ -297,10 +335,85 @@ begin
          where id = tx.id;
       end if;
     end loop;
+
+    -- Si diciembre de 2026 ya tiene un gasto real pagado que corresponde a esta
+    -- plantilla (ej. Movistar pagado como "Pago datos móviles"), vincula ese
+    -- movimiento real y retira solo el placeholder pendiente para no duplicar.
+    select t.id into v_paid_tx
+    from public.transactions t
+    where t.user_id = v_user
+      and t.type = 'expense'
+      and t.status = 'settled'
+      and t.date between '2026-12-01' and '2026-12-31'
+      and t.amount = r.amount
+      and t.recurring_expense_id is null
+      and (
+        t.name ilike '%' || r.name || '%'
+        or (
+          r.name = 'Movistar'
+          and (
+            t.name ilike '%datos%'
+            or t.name ilike '%movil%'
+            or t.name ilike '%móvil%'
+          )
+        )
+      )
+    order by t.date asc, t.created_at asc
+    limit 1;
+
+    if v_paid_tx is not null then
+      v_due := '2026-12-01'::date
+        + (least(
+            r.due_day,
+            extract(day from ('2026-12-01'::date + interval '1 month - 1 day'))::int
+          ) - 1);
+      if r.pay_period = 'end' and extract(day from v_due)::int <= 14 then
+        v_period_month := '2026-11-01'::date;
+      else
+        v_period_month := '2026-12-01'::date;
+      end if;
+      v_key := to_char(v_due, 'YYYY-MM-DD');
+
+      delete from public.transactions p
+      where p.user_id = v_user
+        and p.recurring_expense_id = v_recurring
+        and p.status = 'pending'
+        and coalesce(p.due_date, p.date) between '2026-12-01' and '2026-12-31'
+        and not exists (select 1 from public.debt_payments dp where dp.transaction_id = p.id)
+        and not exists (select 1 from public.savings_contributions sc where sc.transaction_id = p.id)
+        and not exists (select 1 from public.card_payments cp where cp.transaction_id = p.id);
+
+      update public.transactions
+         set recurring_expense_id = v_recurring,
+             recurrence_key = v_key,
+             due_date = v_due,
+             expected_amount = r.amount,
+             category_id = v_category,
+             pay_period = r.pay_period,
+             period_month = v_period_month
+       where id = v_paid_tx
+         and not exists (
+           select 1 from public.transactions other
+           where other.user_id = v_user
+             and other.recurring_expense_id = v_recurring
+             and other.recurrence_key = v_key
+             and other.id <> v_paid_tx
+         );
+    end if;
   end loop;
 
   -- Google One pagado el 15 de diciembre de 2026. Si ya existen movimientos
-  -- pagados de Google One en diciembre, no se duplica.
+  -- pagados de Google One en diciembre, se vincula ese movimiento sin duplicar.
+  select t.id into v_paid_tx
+  from public.transactions t
+  where t.user_id = v_user
+    and t.type = 'expense'
+    and t.status = 'settled'
+    and t.date between '2026-12-01' and '2026-12-31'
+    and t.name ilike 'Google One%'
+  order by t.date asc, t.created_at asc
+  limit 1;
+
   select t.id into v_tx_id
   from public.transactions t
   where t.user_id = v_user
@@ -311,7 +424,33 @@ begin
   order by coalesce(t.due_date, t.date)
   limit 1;
 
-  if v_tx_id is not null then
+  if v_paid_tx is not null then
+    delete from public.transactions p
+    where p.user_id = v_user
+      and p.recurring_expense_id = v_google_recurring
+      and p.status = 'pending'
+      and coalesce(p.due_date, p.date) between '2026-12-01' and '2026-12-31'
+      and not exists (select 1 from public.debt_payments dp where dp.transaction_id = p.id)
+      and not exists (select 1 from public.savings_contributions sc where sc.transaction_id = p.id)
+      and not exists (select 1 from public.card_payments cp where cp.transaction_id = p.id);
+
+    update public.transactions
+       set recurring_expense_id = v_google_recurring,
+           recurrence_key = '2026-12-13',
+           due_date = '2026-12-13',
+           expected_amount = 8900,
+           category_id = v_subs,
+           pay_period = 'mid',
+           period_month = '2026-12-01'
+     where id = v_paid_tx
+       and not exists (
+         select 1 from public.transactions other
+         where other.user_id = v_user
+           and other.recurring_expense_id = v_google_recurring
+           and other.recurrence_key = '2026-12-13'
+           and other.id <> v_paid_tx
+       );
+  elsif v_tx_id is not null then
     update public.transactions
        set status = 'settled',
            name = 'Google One',
@@ -322,16 +461,11 @@ begin
            pay_period = 'mid',
            period_month = '2026-12-01',
            category_id = v_subs,
-           account_id = v_default_account,
+           account_id = coalesce(v_default_account, account_id),
            expense_kind = 'fixed',
            description = 'Suscripción mensual'
      where id = v_tx_id;
-  elsif not exists (
-    select 1 from public.transactions
-    where user_id = v_user and type = 'expense' and status = 'settled'
-      and date between '2026-12-01' and '2026-12-31'
-      and name ilike 'Google One%'
-  ) then
+  else
     insert into public.transactions
       (user_id, type, status, name, amount, date, account_id, category_id, expense_kind,
        description, recurring_expense_id, recurrence_key, due_date, expected_amount,
@@ -518,6 +652,18 @@ begin
       (v_user, 'Pago próximo tarjeta BBVA', 215197, '2027-01-15', 'card', v_card,
        'Reserva estimada de la cuota de enero 2027 (proyección matemática, no certificada por BBVA).')
     returning id into v_target;
+  else
+    -- Corrige el objetivo inicial creado con la proyección anterior solo si aún
+    -- no tiene asignaciones que pudieran quedar por encima del nuevo valor.
+    if not exists (
+      select 1 from public.reserve_allocations where target_id = v_target
+    ) then
+      update public.reserve_targets
+         set name = 'Pago próximo tarjeta BBVA',
+             target_amount = 215197,
+             due_date = '2027-01-15'
+       where id = v_target;
+    end if;
   end if;
 
   insert into public.reserve_allocations (user_id, target_id, period_month, period, amount)
